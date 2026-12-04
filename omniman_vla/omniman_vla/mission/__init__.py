@@ -40,6 +40,15 @@ Steps (steps.py)
     Holding(robot, name, holding=True)      is the gripper holding something (or not);
                                             waits for grasp_monitor to agree with the
                                             gripper's reading first
+  Trips between maps (an elevator, another building) - commander/building_trip.py:
+    SwitchMap(robot, map_name, place)       load another map (mission.yaml `maps:`) and its
+                                            keepout mask, tell AMCL the robot is at place,
+                                            wait until AMCL agrees
+    DriveStraight(robot, distance_m)        straight forward (+) or back (-) without a map,
+                                            Nav2 DriveOnHeading / BackUp; holds "nav"
+    WaitDoorOpen(robot, facing)             the lidar's free distance 'front' or 'back'
+                                            above door_open_ahead_m / _behind_m
+    WaitFloor(robot, floor)                 a person confirms the floor on /elevator/arrived
     task(name, steps, attempts, on_failure) one state: its steps, how many tries,
                                             and what to run if it still fails -
                                             if those succeed the mission carries on
@@ -53,6 +62,7 @@ Steps (steps.py)
 
   Timings, per step - left out, the setting of that name in mission.yaml is used:
     timeout_s          Align, PolicyStep   stop it and fail after this long
+                       SwitchMap, WaitDoorOpen, WaitFloor (0 = wait for ever for the last two)
     settle_timeout_s   Navigate, Align     wait this long for the base to stop
     service_wait_s     all                 wait this long for the service to exist
     move_s             ArmPose             how long the arm move takes (arm_move_s)
@@ -97,9 +107,11 @@ Needs py_trees: sudo apt install ros-jazzy-py-trees
 from .robot import Robot
 from .runner import run_mission
 from .step import Step
-from .steps import (Align, ArmPose, Holding, Look, Navigate, PolicyStep, attempts, mission,
-                    on_failure, search_align, start_again, task, together)
+from .steps import (Abort, Align, ArmPose, DriveStraight, Holding, Look, Navigate, PolicyStep,
+                    SwitchMap, WaitDoorOpen, WaitFloor, attempts, mission, on_failure,
+                    search_align, start_again, task, together)
 
-__all__ = ['Align', 'ArmPose', 'Holding', 'Look', 'Navigate', 'PolicyStep', 'Robot', 'Step',
-           'attempts', 'mission', 'on_failure', 'run_mission', 'search_align', 'start_again',
-           'task', 'together']
+__all__ = ['Abort', 'Align', 'ArmPose', 'DriveStraight', 'Holding', 'Look', 'Navigate',
+           'PolicyStep', 'Robot', 'Step', 'SwitchMap', 'WaitDoorOpen', 'WaitFloor', 'attempts',
+           'mission', 'on_failure', 'run_mission', 'search_align', 'start_again', 'task',
+           'together']

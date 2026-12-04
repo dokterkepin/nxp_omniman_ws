@@ -152,11 +152,15 @@ behavior_server:
     # "spin" is required: Nav2's stock behaviour tree contains a <Spin> node, and
     # bt_navigator fails to load (leaving the whole lifecycle manager stalled) if
     # the matching action server does not exist.
-    behavior_plugins: ["spin", "backup", "wait"]
+    # "drive_on_heading": straight ahead without a map - building_trip.py drives
+    # into the elevator with it (and out again with "backup").
+    behavior_plugins: ["spin", "backup", "drive_on_heading", "wait"]
     spin:
       plugin: "nav2_behaviors::Spin"
     backup:
       plugin: "nav2_behaviors::BackUp"
+    drive_on_heading:
+      plugin: "nav2_behaviors::DriveOnHeading"
     wait:
       plugin: "nav2_behaviors::Wait"
     global_frame: odom

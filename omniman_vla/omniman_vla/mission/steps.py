@@ -1,6 +1,7 @@
 """The steps a mission is made of: Navigate, Align, ArmPose, PolicyStep,
 Holding, together() to run steps at the same time, search_align() to look for
-a target from several arm poses, and attempts() to try some of them again."""
+a target from several arm poses, and attempts() to try some of them again.
+For trips between maps: SwitchMap, DriveStraight, WaitDoorOpen, WaitFloor."""
 
 import math
 import os
@@ -8,6 +9,7 @@ import time
 
 import py_trees
 from omniman_interfaces.srv import AcquireControl, ReleaseControl, RunPolicy
+from nav2_msgs.srv import ClearEntireCostmap, LoadMap
 from nav2_simple_commander.robot_navigator import TaskResult
 from py_trees.common import Status
 from builtin_interfaces.msg import Duration
@@ -25,11 +27,24 @@ class Navigate(Step):
     until the base is still, release. Cancelled (and released) if interrupted
     or if control is taken away."""
 
+    # What the failure says when Nav2 does not finish the drive.
+    not_finished = 'Nav2 did not reach it'
+
     def __init__(self, robot, place, settle_timeout_s=None,
                  service_wait_s=None):
         super().__init__(f'nav to {place}', robot)
         self.place = place
         self.times = {'settle_timeout_s': settle_timeout_s, 'service_wait_s': service_wait_s}
+
+    def start_drive(self):
+        """Send the Nav2 goal; None if sent, else why not. A subclass that
+        drives some other way (DriveStraight) replaces only this."""
+        r = self.robot
+        pose = r.cfg['poses'][self.place]
+        self.log.info(f'{self.name} (x={pose["x"]:.2f}, y={pose["y"]:.2f}, '
+                      f'yaw={pose["yaw"]:.0f})')
+        r.nav.goToPose(make_pose(r.nav, pose))
+        return None
 
     def initialise(self):
         self.phase, self.future, self.since, self.noted = 'acquire', None, time.monotonic(), 0.0
@@ -59,10 +74,11 @@ class Navigate(Step):
         if self.phase == 'owner':
             # /control/owner must say so too, or a takeover check reads stale.
             if r.owner == NAV or time.monotonic() - self.since > 3.0:
-                pose = r.cfg['poses'][self.place]
-                self.log.info(f'{self.name} (x={pose["x"]:.2f}, y={pose["y"]:.2f}, '
-                              f'yaw={pose["yaw"]:.0f})')
-                r.nav.goToPose(make_pose(r.nav, pose))
+                why = self.start_drive()
+                if why:
+                    r.release()
+                    self.phase = 'done'
+                    return self.fail(why)
                 self.phase = 'drive'
             return Status.RUNNING
         if self.phase == 'drive':
@@ -76,7 +92,7 @@ class Navigate(Step):
             if result != TaskResult.SUCCEEDED:
                 r.release()
                 self.phase = 'done'
-                return self.fail(f'Nav2 did not reach it ({getattr(result, "name", result)})')
+                return self.fail(f'{self.not_finished} ({getattr(result, "name", result)})')
             self.phase, self.since = 'settle', time.monotonic()
             return Status.RUNNING
         status = self.settle(self.since)
@@ -107,6 +123,261 @@ class Navigate(Step):
             self.robot.nav.cancelTask()
             self.robot.release()
             self.log.warn(f'{self.name}: interrupted - navigation cancelled')
+
+
+class DriveStraight(Navigate):
+    """Drive straight forward (distance_m > 0) or backward (< 0) without a map,
+    e.g. into and out of an elevator: Nav2's DriveOnHeading / BackUp behaviours
+    (BasicNavigator.driveOnHeading / backup), which stop for obstacles in the
+    local costmap. Holds "nav" like Navigate, and waits for the base to be still.
+    drive_speed (mission.yaml) is the speed unless the mission gives one."""
+
+    not_finished = 'Nav2 did not finish the straight drive'
+
+    def __init__(self, robot, distance_m, speed=None, settle_timeout_s=None,
+                 service_wait_s=None):
+        Step.__init__(self, f'drive {"forward" if distance_m > 0 else "back"} '
+                            f'{abs(distance_m):.2f} m', robot)
+        self.distance = float(distance_m)
+        self.speed = speed
+        self.times = {'settle_timeout_s': settle_timeout_s, 'service_wait_s': service_wait_s}
+
+    def start_drive(self):
+        r = self.robot
+        dist = abs(self.distance)
+        speed = float(self.speed if self.speed is not None else r.settings['drive_speed'])
+        allowance = int(dist / speed * 2.0 + 10.0)      # twice the time it should take
+        backward = self.distance < 0
+        client = r.nav.backup_client if backward else r.nav.drive_on_heading_client
+        behaviour = 'backup' if backward else 'drive_on_heading'
+        # BasicNavigator would wait for ever for a missing server.
+        if not client.server_is_ready():
+            return (f"Nav2's {behaviour} behaviour is not running - it must be in "
+                    'behavior_server.behavior_plugins (nav2_params.yaml)')
+        self.log.info(f'{self.name} at {speed:.2f} m/s')
+        sent = (r.nav.backup(dist, speed, allowance) if backward
+                else r.nav.driveOnHeading(dist, speed, allowance))
+        return None if sent else f'Nav2 refused the {behaviour} goal'
+
+    def progress(self):
+        if self.phase != 'drive':
+            return super().progress()
+        fb = self.robot.nav.getFeedback()
+        done = getattr(fb, 'distance_traveled', None) if fb else None
+        moved = f'{done:.2f}' if done is not None else '?'
+        return (f'Nav2 {"backup" if self.distance < 0 else "drive_on_heading"}: '
+                f'{moved} of {abs(self.distance):.2f} m')
+
+
+class SwitchMap(Step):
+    """Change to another map while the robot stands at a known place on it:
+    load the map (and its keepout mask) into Nav2, tell AMCL where the robot
+    is, wait until AMCL agrees, then clear the costmaps of the old map's
+    obstacles. Maps are listed under `maps:` in mission.yaml; the place is in
+    poses.yaml, in that map's coordinates. Does not move the robot."""
+
+    def __init__(self, robot, map_name, place, timeout_s=None, service_wait_s=None):
+        super().__init__(f'switch to map {map_name} at {place}', robot)
+        self.map_name, self.place = map_name, place
+        self.times = {'switch_map_timeout_s': timeout_s, 'service_wait_s': service_wait_s}
+
+    def initialise(self):
+        self.phase, self.future, self.since = 'map', None, time.monotonic()
+        self.first_sent = self.last_sent = None
+        self.feedback_message = ''
+        entry = self.robot.cfg['maps'][self.map_name]
+        self.files = {'map': map_path(entry['map']),
+                      'mask': map_path(entry['keepout']) if entry.get('keepout') else None}
+
+    def _load(self, client, path, then):
+        """Ask a map server to load path; RUNNING until it answers."""
+        if self.future is None:
+            req = LoadMap.Request()
+            req.map_url = path
+            self.future = self.send(client, req)
+            if self.future == 'gone':
+                return Status.FAILURE
+            return Status.RUNNING
+        if not self.future.done():
+            return Status.RUNNING
+        res, self.future = self.future.result(), None
+        if res is None or res.result != LoadMap.Response.RESULT_SUCCESS:
+            code = res.result if res is not None else 'no answer'
+            return self.fail(f'{client.srv_name} could not load {path} (result {code})')
+        self.log.info(f'{self.name}: {client.srv_name} loaded {os.path.basename(path)}')
+        self.phase, self.since = then, time.monotonic()
+        return Status.RUNNING
+
+    def update(self):
+        r = self.robot
+        if self.phase == 'map':
+            return self._load(r.nav.change_maps_srv, self.files['map'],
+                              'mask' if self.files['mask'] else 'pose')
+        if self.phase == 'mask':
+            return self._load(r.mask_load, self.files['mask'], 'pose')
+        if self.phase == 'pose':
+            return self._relocalize()
+        if self.phase in ('clear_global', 'clear_local'):
+            client = (r.nav.clear_costmap_global_srv if self.phase == 'clear_global'
+                      else r.nav.clear_costmap_local_srv)
+            if self.future is None:
+                self.future = self.send(client, ClearEntireCostmap.Request())
+                return Status.FAILURE if self.future == 'gone' else Status.RUNNING
+            if not self.future.done():
+                return Status.RUNNING
+            self.future = None
+            if self.phase == 'clear_global':
+                self.phase, self.since = 'clear_local', time.monotonic()
+                return Status.RUNNING
+            self.phase = 'done'
+            x, y, yaw = r.amcl_pose
+            return self.succeed(f'on {self.map_name}, AMCL at x={x:.2f} y={y:.2f} '
+                                f'yaw={math.degrees(yaw):.0f}')
+        return Status.FAILURE
+
+    def _relocalize(self):
+        """Tell AMCL the place, again every second until a pose it publishes
+        afterwards is within relocalize_tolerance_m / _deg of it - AMCL takes
+        the new map when it arrives, which can reset it."""
+        r = self.robot
+        now = time.monotonic()
+        target = r.cfg['poses'][self.place]
+        if self.last_sent is None or now - self.last_sent >= 1.0:
+            r.nav.setInitialPose(make_pose(r.nav, target))
+            self.first_sent = self.first_sent or now
+            self.last_sent = now
+        if r.amcl_pose is not None and r.amcl_at > self.first_sent:
+            off_m, off_deg = pose_offset(r.amcl_pose, target)
+            self.feedback_message = (f'AMCL is {off_m:.2f} m / {off_deg:.0f} deg from '
+                                     f'{self.place}')
+            if (off_m <= float(r.settings['relocalize_tolerance_m'])
+                    and off_deg <= float(r.settings['relocalize_tolerance_deg'])):
+                self.phase, self.since = 'clear_global', now
+                return Status.RUNNING
+        else:
+            self.feedback_message = 'waiting for /amcl_pose after the initial pose'
+        if now - self.first_sent > self.seconds('switch_map_timeout_s'):
+            return self.fail(f'AMCL did not settle at {self.place} within '
+                             f'{self.seconds("switch_map_timeout_s"):.0f}s '
+                             f'({self.feedback_message})')
+        return Status.RUNNING
+
+    def progress(self):
+        if self.phase == 'map':
+            return f'/map_server/load_map: {os.path.basename(self.files["map"])}'
+        if self.phase == 'mask':
+            return f'/filter_mask_server/load_map: {os.path.basename(self.files["mask"])}'
+        if self.phase == 'pose':
+            return f'/initialpose -> /amcl_pose: {self.feedback_message}'
+        return f'clearing the costmaps ({self.phase})'
+
+
+class WaitDoorOpen(Step):
+    """Wait until the lidar sees an open door: the free distance straight ahead
+    ('front') or straight behind ('back') above open_m, for door_open_hold_s.
+    For an elevator: in front from the waiting place (closed door about 1 m
+    away, the open car deeper), behind from inside the car. Never moves."""
+
+    def __init__(self, robot, facing='front', open_m=None, timeout_s=None):
+        super().__init__(f'wait for the door {"ahead" if facing == "front" else "behind"}',
+                         robot)
+        self.facing = facing
+        self.open_m = open_m
+        self.times = {'door_wait_timeout_s': timeout_s}
+
+    def initialise(self):
+        self.since, self.open_since, self.feedback_message = time.monotonic(), None, ''
+
+    def update(self):
+        r = self.robot
+        key = 'door_open_ahead_m' if self.facing == 'front' else 'door_open_behind_m'
+        need = float(self.open_m if self.open_m is not None else r.settings[key])
+        dist, beams = r.free_distance(self.facing)
+        now = time.monotonic()
+        if dist is None:
+            self.open_since = None
+            self.feedback_message = 'no recent /scan with a valid beam that way'
+        else:
+            self.feedback_message = (f'{dist:.2f} m free {self.facing} ({beams} beams), '
+                                     f'open above {need:.2f} m')
+            if dist > need:
+                self.open_since = self.open_since or now
+                if now - self.open_since >= float(r.settings['door_open_hold_s']):
+                    return self.succeed(f'open: {dist:.2f} m free {self.facing}')
+            else:
+                self.open_since = None
+        limit = self.seconds('door_wait_timeout_s')
+        if limit > 0 and now - self.since > limit:
+            return self.fail(f'door did not open within {limit:.0f}s ({self.feedback_message})')
+        return Status.RUNNING
+
+    def progress(self):
+        return f'/scan: {self.feedback_message}'
+
+
+class WaitFloor(Step):
+    """Wait for a person to confirm the elevator arrived at `floor`, once its
+    door is open there:
+        ros2 topic pub --once /elevator/arrived std_msgs/msg/Int32 "{data: <floor>}"
+    Only a message sent after this step started counts; another floor number
+    is reported and ignored. Never moves."""
+
+    def __init__(self, robot, floor, timeout_s=None):
+        super().__init__(f'wait for floor {floor}', robot)
+        self.floor = int(floor)
+        self.times = {'floor_wait_timeout_s': timeout_s}
+
+    def initialise(self):
+        self.since, self.seen_at = time.monotonic(), 0.0
+        self.feedback_message = f'press {self.floor} in the elevator'
+        self.log.info(f'{self.name}: press {self.floor} in the elevator; when its door opens '
+                      'there, run:  ros2 topic pub --once /elevator/arrived '
+                      f'std_msgs/msg/Int32 "{{data: {self.floor}}}"')
+
+    def update(self):
+        r = self.robot
+        if r.floor_at > self.since and r.floor_at != self.seen_at:
+            self.seen_at = r.floor_at
+            if r.floor == self.floor:
+                return self.succeed(f'arrived at floor {self.floor}')
+            self.log.warn(f'{self.name}: got floor {r.floor} on /elevator/arrived - '
+                          f'still waiting for {self.floor}')
+        limit = self.seconds('floor_wait_timeout_s')
+        if limit > 0 and time.monotonic() - self.since > limit:
+            return self.fail(f'no confirmation of floor {self.floor} within {limit:.0f}s')
+        return Status.RUNNING
+
+    def progress(self):
+        return f'/elevator/arrived: waiting for {self.floor}'
+
+
+class Abort(Step):
+    """Fails at once with `reason` - for a mission that cannot start, e.g. a
+    place or a map it needs is missing."""
+
+    def __init__(self, robot, reason):
+        super().__init__('cannot start', robot)
+        self.reason = reason
+
+    def update(self):
+        return self.fail(self.reason)
+
+
+def map_path(name):
+    """A map file from mission.yaml `maps:` - absolute, or a file in
+    omniman_navigation's maps/ folder (installed: rebuild after adding one)."""
+    if os.path.isabs(name):
+        return name
+    from ament_index_python.packages import get_package_share_directory
+    return os.path.join(get_package_share_directory('omniman_navigation'), 'maps', name)
+
+
+def pose_offset(pose, place):
+    """(metres, degrees) between an (x, y, yaw-rad) pose and a poses.yaml place."""
+    dx, dy = pose[0] - float(place['x']), pose[1] - float(place['y'])
+    dyaw = math.degrees(pose[2]) - float(place['yaw'])
+    dyaw = abs((dyaw + 180.0) % 360.0 - 180.0)
+    return math.hypot(dx, dy), dyaw
 
 
 class Align(Step):

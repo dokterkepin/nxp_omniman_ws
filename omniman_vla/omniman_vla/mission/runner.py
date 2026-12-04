@@ -70,6 +70,11 @@ def run_mission(build, node_name, initial_pose='home'):
         nav.destroy_node()
         rclpy.try_shutdown()
         return False
+    if initial_pose is not None and initial_pose not in cfg['poses']:
+        log.error(f'starting place "{initial_pose}" is not in poses.yaml beside {mission_file}')
+        nav.destroy_node()
+        rclpy.try_shutdown()
+        return False
 
     robot = Robot(nav, cfg)
     root = build(robot)
