@@ -7,7 +7,7 @@ make() {  # file, name, script
 [Desktop Entry]
 Type=Application
 Name=$2
-Exec=konsole --hold -e bash -i $DIR/$3
+Exec=konsole -e bash -i $DIR/loop.sh $DIR/$3
 Icon=utilities-terminal
 Terminal=false
 D
