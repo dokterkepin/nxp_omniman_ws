@@ -12,16 +12,18 @@ source "$HOME/workspaces/nxp_omniman_ws/install/setup.bash"
 PIDS=()
 prefix() { sed -u "s/^/[$1] /"; }
 
+# set -m: every background job gets its own process group and normal Ctrl+C handling.
+# (Without it, bash makes background jobs ignore SIGINT, so they would survive.)
+set -m
 stop_all() {
-  trap '' INT TERM EXIT
+  trap '' INT TERM HUP EXIT
   echo "[stack] stopping what this script started..."
-  for p in "${PIDS[@]}"; do kill -INT "$p" 2>/dev/null; done
-  sleep 3
-  for p in "${PIDS[@]}"; do kill -TERM "$p" 2>/dev/null; done
-  wait 2>/dev/null
+  for p in "${PIDS[@]}"; do kill -INT -- "-$p" 2>/dev/null; done
+  sleep 4
+  for p in "${PIDS[@]}"; do kill -TERM -- "-$p" 2>/dev/null; done
   exit 0
 }
-trap stop_all INT TERM EXIT
+trap stop_all INT TERM HUP EXIT
 
 start() {  # name, pattern already running?, command...
   local name=$1 pattern=$2; shift 2

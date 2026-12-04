@@ -5,8 +5,17 @@ ROBOT_IP=${ROBOT_IP:-192.168.50.151}
 
 PIDS=()
 prefix() { sed -u "s/^/[$1] /"; }
-stop_all() { trap '' INT TERM EXIT; for p in "${PIDS[@]}"; do kill -INT "$p" 2>/dev/null; done; sleep 1; wait 2>/dev/null; exit 0; }
-trap stop_all INT TERM EXIT
+# set -m: every background job gets its own process group and normal Ctrl+C handling.
+# (Without it, bash makes background jobs ignore SIGINT, so they would survive.)
+set -m
+stop_all() {
+  trap '' INT TERM HUP EXIT
+  for p in "${PIDS[@]}"; do kill -INT -- "-$p" 2>/dev/null; done
+  sleep 2
+  for p in "${PIDS[@]}"; do kill -TERM -- "-$p" 2>/dev/null; done
+  exit 0
+}
+trap stop_all INT TERM HUP EXIT
 
 if pgrep -f rmw_zenohd >/dev/null; then
   echo "[deck] router already running - reusing it"
