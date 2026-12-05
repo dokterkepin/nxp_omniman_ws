@@ -107,16 +107,14 @@ cells become no-go zones, everything else is left as Nav2 already sees it.
 4. *(Only for a map that came out tilted:)* a rectangle can't sit flush against
    a tilted wall — use **Free Select** (`F`) instead, click each corner, close
    with Enter, and turn **Antialiasing** off in its tool options.
-5. When every zone is drawn, **Colors → Threshold** the whole image — this
-   snaps every pixel back to pure black/white, cleaning up any grey that
-   slipped in along an edge.
-6. **File → Export As**, name it `keepout_mask.pgm` (matching what
+
+5. **File → Export As**, name it `keepout_mask.pgm` (matching what
    `nav2_launch.py` expects, unless you've pointed it elsewhere), save into
    `omniman_navigation/maps/`, and pick the **Raw** PNM format.
 
    ![Exporting into maps/](images/gimp_save_keepoutfilter.png)
 
-7. Write (or update) `keepout_mask.yaml` next to it, copying `resolution` and
+6. Write (or update) `keepout_mask.yaml` next to it, copying `resolution` and
    `origin` from the *map's own* `.yaml` — not the old mask's, if the map has
    changed since:
 
