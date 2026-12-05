@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Runs ON THE ROBOT (started over ssh by deck/start_robot.sh).
-# usage: robot_stack.sh [nav|map] [MAP]      (default nav, MAP default A4F)
-#   nav: router + robot launch + Nav2 on maps/MAP.yaml
-#   map: router + robot launch + slam_toolbox (Nav2 must NOT run: both publish map->odom)
+# usage: robot_stack.sh [robot|nav|map] [MAP]
+#   robot: router + robot launch (start once, leave running)
+#   nav:   Nav2 on maps/MAP.yaml only (restart this to change map)
+#   map:   slam_toolbox only (Nav2 must NOT run: both publish map->odom)
 # Prints everything with a [router] / [robot] / [nav2] / [slam] prefix.
 # Ctrl+C stops only what this script started.
-MODE=${1:-nav}
+MODE=${1:-robot}
 MAP=${2:-A4F}
 MAPFILE="$HOME/workspaces/nxp_omniman_ws/src/omniman_navigation/maps/$MAP.yaml"
 export ROS_DOMAIN_ID=67
@@ -42,25 +43,33 @@ start() {  # name, pattern already running?, command...
   PIDS+=($!)
 }
 
-# Nav2 (AMCL) and slam_toolbox fight over map->odom: refuse to start the other one.
-if [ "$MODE" = map ] && pgrep -f "launch omniman_navigation nav2_launch" >/dev/null; then
-  echo "[stack] Nav2 is running - stop it first (Ctrl+C its window) before mapping."; exit 1
-fi
-if [ "$MODE" = nav ] && pgrep -f "launch omniman_navigation slam_launch" >/dev/null; then
-  echo "[stack] slam_toolbox is running - stop it first before navigating."; exit 1
-fi
+need_robot() {
+  pgrep -f "launch omniman_vla nxp_omniman_launch" >/dev/null || {
+    echo "[stack] The robot is not running. Start the Robot icon first."; exit 1; }
+}
 
-start router "rmw_zenohd" ros2 run rmw_zenoh_cpp rmw_zenohd
-sleep 3
-start robot "launch omniman_vla nxp_omniman_launch" ros2 launch omniman_vla nxp_omniman_launch.py
-sleep 8
-if [ "$MODE" = map ]; then
-  start slam "launch omniman_navigation slam_launch" ros2 launch omniman_navigation slam_launch.py
-  echo "[stack] MAPPING: drive with the pad, then run the Save Map icon."
-else
-  [ -f "$MAPFILE" ] || { echo "[stack] map not found: $MAPFILE"; exit 1; }
-  echo "[stack] Nav2 map: $MAP"
-  start nav2 "launch omniman_navigation nav2_launch" ros2 launch omniman_navigation nav2_launch.py map:="$MAPFILE"
-fi
-echo "[stack] all started. Ctrl+C here stops what this script started."
+case "$MODE" in
+  robot)
+    start router "rmw_zenohd" ros2 run rmw_zenoh_cpp rmw_zenohd
+    sleep 3
+    start robot "launch omniman_vla nxp_omniman_launch" ros2 launch omniman_vla nxp_omniman_launch.py
+    echo "[stack] robot up. Leave this window open. Use the Navigation or Mapping icon next."
+    ;;
+  map)
+    need_robot
+    # Nav2 (AMCL) and slam_toolbox both publish map->odom: never run together.
+    pgrep -f "launch omniman_navigation nav2_launch" >/dev/null && { echo "[stack] Nav2 is running - stop it first."; exit 1; }
+    start slam "launch omniman_navigation slam_launch" ros2 launch omniman_navigation slam_launch.py
+    echo "[stack] MAPPING: drive with the pad, then run the Save Map icon."
+    ;;
+  nav)
+    need_robot
+    pgrep -f "launch omniman_navigation slam_launch" >/dev/null && { echo "[stack] slam_toolbox is running - stop it first."; exit 1; }
+    [ -f "$MAPFILE" ] || { echo "[stack] map not found: $MAPFILE"; exit 1; }
+    echo "[stack] Nav2 map: $MAP"
+    start nav2 "launch omniman_navigation nav2_launch" ros2 launch omniman_navigation nav2_launch.py map:="$MAPFILE"
+    echo "[stack] Nav2 up. Ctrl+C stops only Nav2; press Enter to pick another map."
+    ;;
+  *) echo "usage: robot_stack.sh [robot|nav|map] [MAP]"; exit 1;;
+esac
 wait
