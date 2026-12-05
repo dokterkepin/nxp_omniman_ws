@@ -13,7 +13,7 @@ Terminal=false
 D
   chmod +x "$APPS/$1.desktop"; cp "$APPS/$1.desktop" "$HOME/Desktop/$1.desktop"
 }
-make omniman-nav  "Omniman Robot - Navigation" start_robot.sh nav
+make omniman-nav "Omniman Navigation" start_robot.sh nav
 make omniman-map  "Omniman Robot - Mapping"    start_robot.sh map
 make omniman-save "Omniman Save Map"            save_map.sh
 make omniman-deck  "Omniman Deck"  start_deck.sh

@@ -1,11 +1,46 @@
+import os
+
+import yaml
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.descriptions import ParameterFile
 from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import RewrittenYaml
+
+
+def keepout_for(map_yaml, keepout=""):
+    """Keepout mask yaml for a map: explicit file, else <map>_keepout.yaml next
+    to the map, else an all-free mask of the same size made on the fly."""
+    if keepout:
+        return keepout
+    base = os.path.splitext(map_yaml)[0]
+    if os.path.exists(base + "_keepout.yaml"):
+        return base + "_keepout.yaml"
+    with open(map_yaml) as f:
+        meta = yaml.safe_load(f)
+    image = meta["image"]
+    if not os.path.isabs(image):
+        image = os.path.join(os.path.dirname(map_yaml), image)
+    with open(image, "rb") as f:
+        tokens = []
+        while len(tokens) < 4:  # P5 width height maxval, '#' comments allowed
+            line = f.readline().split(b"#")[0].split()
+            tokens += line
+    width, height = int(tokens[1]), int(tokens[2])
+    out_dir = "/tmp/omniman_keepout"
+    os.makedirs(out_dir, exist_ok=True)
+    name = os.path.basename(base) + "_keepout"
+    with open(os.path.join(out_dir, name + ".pgm"), "wb") as f:
+        f.write(b"P5\n%d %d\n255\n" % (width, height) + b"\xfe" * (width * height))
+    meta.update({"image": name + ".pgm", "mode": "trinary", "negate": 0})
+    out_yaml = os.path.join(out_dir, name + ".yaml")
+    with open(out_yaml, "w") as f:
+        yaml.safe_dump(meta, f)
+    return out_yaml
 
 
 def generate_launch_description():
@@ -15,7 +50,7 @@ def generate_launch_description():
     map_file = DeclareLaunchArgument(
         "map",
         default_value=PathJoinSubstitution(
-            [pkg_path, "maps", "my_map_v6.yaml"]
+            [pkg_path, "maps", "A4F.yaml"]
         ),
         description="Full path to the map yaml file",
     )
@@ -53,19 +88,29 @@ def generate_launch_description():
     # plugins in both costmaps where to find it. Both are lifecycle nodes, hence
     # their own manager below.
 
-    keepout_mask_file = PathJoinSubstitution(
-        [pkg_path, "maps", "keepout_mask_v3.yaml"]
+    keepout_arg = DeclareLaunchArgument(
+        "keepout",
+        default_value="",
+        description="Keepout mask yaml. Empty: <map>_keepout.yaml if it exists, "
+                    "else an all-free mask is made for the map",
+    )
+    rviz_arg = DeclareLaunchArgument(
+        "rviz", default_value="false",
+        description="Start RViz on this machine (the robot has no screen)",
     )
 
-    filter_mask_server = Node(
-        package="nav2_map_server",
-        executable="map_server",
-        name="filter_mask_server",
-        output="screen",
-        parameters=[configured_params,
-                    {"yaml_filename": keepout_mask_file}],
-        remappings=remappings,
-    )
+    def filter_mask_nodes(context):
+        mask = keepout_for(LaunchConfiguration("map").perform(context),
+                           LaunchConfiguration("keepout").perform(context))
+        print(f"[nav2_launch] keepout mask: {mask}")
+        return [Node(
+            package="nav2_map_server",
+            executable="map_server",
+            name="filter_mask_server",
+            output="screen",
+            parameters=[configured_params, {"yaml_filename": mask}],
+            remappings=remappings,
+        )]
 
     costmap_filter_info_server = Node(
         package="nav2_map_server",
@@ -192,6 +237,7 @@ def generate_launch_description():
         name="rviz2",
         output="screen",
         arguments=["-d", rviz_config],
+        condition=IfCondition(LaunchConfiguration("rviz")),
     )
 
     web_ui_launch = IncludeLaunchDescription(
@@ -205,8 +251,10 @@ def generate_launch_description():
     return LaunchDescription([
         map_file,
         nav2_params_file,
+        keepout_arg,
+        rviz_arg,
         localization_launch,
-        filter_mask_server,
+        OpaqueFunction(function=filter_mask_nodes),
         costmap_filter_info_server,
         lifecycle_manager_filters,
         controller_server,
