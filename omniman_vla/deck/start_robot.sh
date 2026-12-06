@@ -8,8 +8,8 @@ REPO=${REPO:-workspaces/nxp_omniman_ws/src}   # relative to the robot's home
 if [ "$MODE" = nav ] && [ -z "$MAP" ]; then
   LAST_FILE="$HOME/.omniman_last_map"; LAST=$(cat "$LAST_FILE" 2>/dev/null || echo A4F)
   MAPS=$(ssh "$ROBOT" "ls ~/$REPO/omniman_navigation/maps/*.yaml 2>/dev/null" | xargs -n1 basename 2>/dev/null | sed 's/\.yaml$//' | grep -v _keepout)
-  echo "Maps on the robot:"; i=1; for m in $MAPS; do echo "  $i) $m"; i=$((i+1)); done
-  read -rp "Map name or number (Enter = $LAST): " CHOICE
+  echo "Maps on the robot:"; i=1; for m in $MAPS; do echo "  $i) $m$([ "$m" = "$LAST" ] && echo "   <- last")"; i=$((i+1)); done
+  read -rp "Map number (Enter = $LAST): " CHOICE
   if [[ "$CHOICE" =~ ^[0-9]+$ ]]; then MAP=$(echo "$MAPS" | sed -n "${CHOICE}p"); else MAP=${CHOICE:-$LAST}; fi
   [ -z "$MAP" ] && { echo "No such map."; exit 1; }
   echo "$MAP" > "$LAST_FILE"
