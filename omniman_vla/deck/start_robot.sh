@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # DECK: starts one part of the robot stack over ssh (robot | nav | map), shown in this terminal.
-ROBOT=${ROBOT:-pion-mm1@172.19.27.36}
+ROBOT=${ROBOT:-pion-mm1@10.42.0.1}
 MODE=${1:-robot}   # robot, nav or map
 MAP=${2:-}       # map name for nav mode; empty = ask
 REPO=${REPO:-workspaces/nxp_omniman_ws/src}   # relative to the robot's home

@@ -18,7 +18,7 @@ hotspot (Steam Deck), OpenVPN from outside, and sharing a mouse with Barrier.
 
 | Network | Steam Deck | Robot (pion-mm1) | Gigabyte laptop |
 |---|---|---|---|
-| Robot hotspot | 10.42.0.1 | 10.42.0.87 | - |
+| Robot hotspot | 10.42.0.87 | 10.42.0.1 | - |
 | eduroam | 172.19.27.2 | 172.19.27.36 | 172.19.40.84 |
 | Lab router | 192.168.50.28 | 192.168.50.151 | 192.168.50.81 |
 
@@ -32,7 +32,7 @@ The robot PC makes its own Wi-Fi network. The Steam Deck joins it, so the two ta
 directly with low latency, no router, and the robot always has the same IP.
 
 ```
-Robot PC (10.42.0.87)  <--- Wi-Fi --->  Steam Deck (10.42.0.1)
+Robot PC (10.42.0.1)  <--- Wi-Fi --->  Steam Deck (10.42.0.87)
 ```
 
 ### 1. Check the Wi-Fi status first
@@ -108,8 +108,8 @@ network. Switch back to eduroam when you need to update packages or pull the rep
 Test it:
 
 ```bash
-ping -c 2 10.42.0.87
-ssh pion-mm1@10.42.0.87
+ping -c 2 10.42.0.1
+ssh pion-mm1@10.42.0.1
 ```
 
 For 70 m outdoors, test the range first. 2.4 GHz reaches farther than 5 GHz:

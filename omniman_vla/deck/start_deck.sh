@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # DECK: zenoh router (pointing at the robot) + joy_node, in one terminal.
-ROBOT_IP=${ROBOT_IP:-172.19.27.36}
+ROBOT_IP=${ROBOT_IP:-10.42.0.1}
 # ROS env, ros_env and the workspace come from ~/.bashrc (icon runs bash -i).
 
 PIDS=()
