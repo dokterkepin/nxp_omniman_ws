@@ -1,7 +1,7 @@
-image: A1F.pgm
+image: A2F.pgm
 mode: trinary
 resolution: 0.020
-origin: [-2.914, -12.075, 0]
+origin: [-1.987, -53.880, 0]
 negate: 0
 occupied_thresh: 0.65
 free_thresh: 0.196
