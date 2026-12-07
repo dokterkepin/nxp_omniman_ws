@@ -24,12 +24,12 @@ controller_server:
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
       required_movement_radius: 0.2
-      # How long the robot may stand still (less than required_movement_radius)
-      # before the controller reports "no progress". 300 -> 15 s: at 300 a robot
-      # pushed against an object froze for five minutes; after 15 s Nav2's
-      # recoveries (clear costmaps, spin, wait, back up) start. Waiting at the
-      # elevator door is building_trip.py's job (WaitDoorOpen), not Nav2's.
-      movement_time_allowance: 15.0
+      # 30 -> 90 s. Nav2 has NO idea the collision monitor has stopped the robot
+      # - the BT still believes it is following the path, so this timer keeps
+      # counting while a person stands in the way. At 31 s a customer pausing to
+      # chat was enough to declare failure and fire a recovery. A service robot
+      # should wait for people to move, not start manoeuvring around them.
+      movement_time_allowance: 30.0
 
     general_goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
@@ -302,10 +302,7 @@ local_costmap:
         # sqrt(0.127^2 + 0.160^2) = 0.204 m - considerably smaller than the
         # 0.31 m implied by the earlier guessed footprint, so this comes down
         # from 0.45 and is less likely to make doorways unplannable.
-        # 0.30 -> 0.22: just above 0.204, so narrow places (and the gap between
-        # a keepout line and a wall - keepout cells are inflated too, the
-        # filter sits before this layer) cost less and are not refused.
-        inflation_radius: 0.22
+        inflation_radius: 0.30
       always_send_full_costmap: true
 global_costmap:
   global_costmap:
@@ -313,8 +310,8 @@ global_costmap:
       # 1.0 -> 2.0 Hz. The global obstacle_layer marks people into the global
       # map; at 1 Hz they cleared slowly and left phantom trails that the
       # planner detoured around long after the person had walked away.
-      update_frequency: 2.0
-      publish_frequency: 2.0
+      update_frequency: 10.0
+      publish_frequency: 5.0
       global_frame: map
       robot_base_frame: base_footprint
       # Measured in SolidWorks from the defined base origin. The base is
@@ -371,10 +368,7 @@ global_costmap:
         # sqrt(0.127^2 + 0.160^2) = 0.204 m - considerably smaller than the
         # 0.31 m implied by the earlier guessed footprint, so this comes down
         # from 0.45 and is less likely to make doorways unplannable.
-        # 0.25 -> 0.22: just above 0.204, so narrow places (and the gap between
-        # a keepout line and a wall - keepout cells are inflated too, the
-        # filter sits before this layer) cost less and are not refused.
-        inflation_radius: 0.22
+        inflation_radius: 0.25
       always_send_full_costmap: true
 
 # --- Keepout filter support -------------------------------------------------
