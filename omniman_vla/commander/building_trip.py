@@ -31,18 +31,25 @@ Needs, before it can run:
 Settings (door distances, speeds, timeouts) in config/mission.yaml.
 
 Run:  ros2 run omniman_vla building_trip.py
+      ros2 run omniman_vla building_trip.py a4f   4th floor only: lab ->
+          elevator -> wait for the door -> into the car, then stop (needs
+          only map A4F and the places a4f_lab, a4f_elevator)
 """
 
 import os
+import sys
 
 import py_trees
+from rclpy.utilities import remove_ros_args
 
 from omniman_vla.mission import (Abort, DriveStraight, Navigate, SwitchMap, WaitDoorOpen,
                                  WaitFloor, run_mission)
 from omniman_vla.mission.steps import map_path
 
-MAPS = ['A4F', 'A1F']
-PLACES = ['a4f_lab', 'a4f_elevator', 'a1f_elevator', 'a1f_exit']
+ONLY_A4F = 'a4f' in remove_ros_args(sys.argv)[1:]
+MAPS = ['A4F'] if ONLY_A4F else ['A4F', 'A1F']
+PLACES = (['a4f_lab', 'a4f_elevator'] if ONLY_A4F else
+          ['a4f_lab', 'a4f_elevator', 'a1f_elevator', 'a1f_exit'])
 START = 'a4f_lab'
 
 
@@ -66,6 +73,13 @@ def build(robot):
     if problems:
         return Abort(robot, 'missing - ' + '; '.join(problems))
     ride = float(robot.settings['elevator_drive_m'])
+    if ONLY_A4F:
+        return py_trees.composites.Sequence('4th floor trip', memory=True, children=[
+            SwitchMap(robot, 'A4F', 'a4f_lab'),
+            Navigate(robot, 'a4f_elevator'),
+            WaitDoorOpen(robot, 'front'),
+            DriveStraight(robot, +ride),
+        ])
     return py_trees.composites.Sequence('building trip', memory=True, children=[
         SwitchMap(robot, 'A4F', 'a4f_lab'),
         Navigate(robot, 'a4f_elevator'),
