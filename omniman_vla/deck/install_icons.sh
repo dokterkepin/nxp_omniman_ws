@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DECK: run once. Makes five icons (menu + Desktop) that open a terminal each.
+# DECK: run once. Makes six icons (menu + Desktop) that open a terminal each.
 DIR="$(cd "$(dirname "$0")" && pwd)"
 APPS="$HOME/.local/share/applications"; mkdir -p "$APPS" "$HOME/Desktop"
 make() {  # file, name, script [args]
@@ -17,6 +17,7 @@ make omniman-robot "Robot" start_robot.sh robot
 make omniman-nav "Navigation" start_robot.sh nav
 make omniman-map  "Mapping" start_robot.sh map
 make omniman-save "Save Map"            save_map.sh
+make omniman-place "Save Place"         save_place.sh
 make omniman-deck  "Deck" start_deck.sh
 chmod +x "$DIR"/*.sh
 echo "Icons installed. Add them to Steam via Add a Non-Steam Game if you want them in Game Mode."
