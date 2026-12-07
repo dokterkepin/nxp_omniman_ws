@@ -188,13 +188,18 @@ def generate_launch_description():
     )
 
     # Provides /navigate_to_pose, which BasicNavigator (nav2_simple_commander)
-    # connects to. Uses Nav2's stock behaviour tree - no custom XML.
+    # connects to. Uses config/navigate_to_pose_aggressive.xml: Nav2's stock
+    # tree with 4 Hz replanning, wait-and-retry when there is no path, and an
+    # immediate back-up instead of spinning when stuck.
     bt_navigator = Node(
         package="nav2_bt_navigator",
         executable="bt_navigator",
         name="bt_navigator",
         output="screen",
-        parameters=[configured_params],
+        parameters=[configured_params, {
+            "default_nav_to_pose_bt_xml": PathJoinSubstitution(
+                [pkg_path, "config", "navigate_to_pose_aggressive.xml"]),
+        }],
         remappings=remappings,
     )
 

@@ -120,7 +120,10 @@ controller_server:
         cost_weight: 5.0
         threshold_to_consider: 0.5
       CostCritic:
-        cost_weight: 6.0
+        # 3.81 (Nav2 default) -> 8.0. The path critics here are well above their
+        # defaults (PathFollow 16 vs 5), so at 3.81 staying on the path beat
+        # staying away from obstacles and the robot scraped things.
+        cost_weight: 8.0
         critical_cost: 300.0
         # true -> false. At 2000 batch x 56 steps this was ~112k full footprint
         # collision checks per iteration at 20 Hz. With inflation_radius now set
@@ -132,7 +135,10 @@ controller_server:
 
 planner_server:
   ros__parameters:
-    expected_planner_frequency: 20.0
+    # 20 -> 4 Hz: the behaviour tree (config/navigate_to_pose_aggressive.xml)
+    # replans at 4 Hz; at 20 the server only logged "Planner loop missed its
+    # desired rate" (NavFn on the big maps takes ~140 ms).
+    expected_planner_frequency: 4.0
     planner_plugins: ["GridBased"]
     GridBased:
       # Jazzy renamed nav2 plugin classes from "pkg/Class" to "pkg::Class".
@@ -296,13 +302,13 @@ local_costmap:
         filter_info_topic: "/costmap_filter_info"
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 8.0
-        # Must exceed the circumscribed radius or the inflation layer cannot
-        # produce a usable cost gradient. With the measured footprint that is
-        # sqrt(0.127^2 + 0.160^2) = 0.204 m - considerably smaller than the
-        # 0.31 m implied by the earlier guessed footprint, so this comes down
-        # from 0.45 and is less likely to make doorways unplannable.
-        inflation_radius: 0.30
+        # 8.0 -> 4.0 and 0.30 -> 0.45: a slower fall-off over a wider band so
+        # MPPI's CostCritic feels obstacles before the robot is next to them
+        # (at 0.30 / 8.0 it scraped objects with lots of free space around).
+        # Must stay above the circumscribed radius, 0.204 m. Only cells closer
+        # than the inscribed radius (0.127 m) are lethal, so doors stay open.
+        cost_scaling_factor: 4.0
+        inflation_radius: 0.45
       always_send_full_costmap: true
 global_costmap:
   global_costmap:
@@ -310,7 +316,7 @@ global_costmap:
       # 1.0 -> 2.0 Hz. The global obstacle_layer marks people into the global
       # map; at 1 Hz they cleared slowly and left phantom trails that the
       # planner detoured around long after the person had walked away.
-      update_frequency: 2.0
+      update_frequency: 5.0
       publish_frequency: 2.0
       global_frame: map
       robot_base_frame: base_footprint
@@ -362,13 +368,13 @@ global_costmap:
         filter_info_topic: "/costmap_filter_info"
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0
-        # Must exceed the circumscribed radius or the inflation layer cannot
-        # produce a usable cost gradient. With the measured footprint that is
-        # sqrt(0.127^2 + 0.160^2) = 0.204 m - considerably smaller than the
-        # 0.31 m implied by the earlier guessed footprint, so this comes down
-        # from 0.45 and is less likely to make doorways unplannable.
-        inflation_radius: 0.25
+        # 3.0 -> 2.0 and 0.25 -> 0.55: NavFn takes the shortest path through
+        # low cost, and with only 5 cm of cost beyond the robot's 0.204 m
+        # circumscribed radius it ran paths along objects even in wide open
+        # space. The wider, gentler band pulls paths toward the middle of free
+        # space. Only cells closer than 0.127 m are lethal, so doors stay open.
+        cost_scaling_factor: 2.0
+        inflation_radius: 0.55
       always_send_full_costmap: true
 
 # --- Keepout filter support -------------------------------------------------
