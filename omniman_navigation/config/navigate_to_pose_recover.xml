@@ -1,0 +1,68 @@
+<!--
+  Nav2's navigate_to_pose_w_replanning_and_recovery.xml (Jazzy 1.3), changed
+  so the robot does not freeze when it gets stuck:
+
+  - Replans at 2 Hz instead of 1 Hz.
+  - Stuck (controller failed: 105 no progress for movement_time_allowance,
+    106 no safe move, ...) or touching something (planner error 205, start
+    occupied): clear the local costmap and back up 0.30 m right away, then
+    replan and go on. If backing up is blocked behind, wait 1 s instead.
+  - No path (way or goal blocked): clear the global costmap, wait 1 s, replan.
+  - Never spins: next to an object the rectangular base cannot spin anyway
+    ("Collision Ahead - Exiting Spin").
+  - Gives up after 300 recoveries instead of 6.
+
+  Error codes: nav2_msgs/action/ComputePathToPose.action (200-208) and
+  FollowPath.action (100-107).
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="300" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+        <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
+        <RateController hz="2.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+            <Sequence>
+              <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
+              <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+            </Sequence>
+          </RecoveryNode>
+        </RateController>
+        <RecoveryNode number_of_retries="1" name="FollowPath">
+          <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
+          <Sequence>
+            <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
+            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </Sequence>
+        </RecoveryNode>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <Fallback name="RecoveryActions">
+          <!-- No path to the goal: wait for the way to open. Checked first: the
+               planner's code is reset by every good plan, the controller's
+               can be left over from an earlier failure. -->
+          <Sequence name="WaitForPath">
+            <AreErrorCodesPresent error_code="{compute_path_error_code}" error_codes_to_check="200;206;207;208"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Wait" service_name="global_costmap/clear_entirely_global_costmap"/>
+            <Wait wait_duration="1.0"/>
+          </Sequence>
+          <!-- Touching something, or the controller gave up: back away. -->
+          <Sequence name="GetUnstuck">
+            <Fallback>
+              <AreErrorCodesPresent error_code="{compute_path_error_code}" error_codes_to_check="205"/>
+              <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
+            </Fallback>
+            <ClearEntireCostmap name="ClearLocalCostmap-Unstuck" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <Fallback>
+              <BackUp backup_dist="0.30" backup_speed="0.15" error_code_id="{backup_code_id}"/>
+              <Wait wait_duration="1.0"/>
+            </Fallback>
+          </Sequence>
+        </Fallback>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

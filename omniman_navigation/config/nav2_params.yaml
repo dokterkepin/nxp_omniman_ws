@@ -25,11 +25,12 @@ controller_server:
       plugin: "nav2_controller::SimpleProgressChecker"
       required_movement_radius: 0.2
       # How long the robot may stand still (less than required_movement_radius)
-      # before the goal fails. 30 -> 300 s: at 30 s a closed elevator door made
-      # the goal abort, and the robot then stayed put after the door opened.
-      # Five minutes covers a slow elevator or people in the way; a truly stuck
-      # robot also waits that long before recoveries start.
-      movement_time_allowance: 300.0
+      # before the controller reports "no progress". 300 -> 15 s: at 300 a robot
+      # pushed against an object froze for five minutes. Now the behaviour tree
+      # (config/navigate_to_pose_recover.xml) backs it up 0.30 m after 15 s and
+      # tries again. Waiting at the elevator door is building_trip.py's job
+      # (WaitDoorOpen), not Nav2's.
+      movement_time_allowance: 15.0
 
     general_goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
@@ -67,8 +68,8 @@ controller_server:
       model_dt: 0.05
       # 3000 -> 2000: buys CPU headroom to hold 20 Hz (see CostCritic below).
       batch_size: 2000
-      vx_std: 0.4
-      vx_max: 0.5
+      vx_std: 0.2
+      vx_max: 0.3
       vx_min: -0.15
 
       vy_std: 0.15
@@ -120,7 +121,7 @@ controller_server:
         cost_weight: 5.0
         threshold_to_consider: 0.5
       CostCritic:
-        cost_weight: 6.0
+        cost_weight: 8.0
         critical_cost: 300.0
         # true -> false. At 2000 batch x 56 steps this was ~112k full footprint
         # collision checks per iteration at 20 Hz. With inflation_radius now set
