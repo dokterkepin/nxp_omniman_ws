@@ -89,7 +89,7 @@ settings:
 # give an absolute path. keepout is optional.
 maps:
   A4F: {map: A4F.yaml}
-  A1F: {map: A1F.yaml}
+  A1F: {map: A1F_v3.yaml}
 
 # Is the gripper holding something? (grasp_monitor.py - read by the node from
 # this file directly; saved edits apply within a second.)
