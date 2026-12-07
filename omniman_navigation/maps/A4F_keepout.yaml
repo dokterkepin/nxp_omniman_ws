@@ -1,0 +1,7 @@
+image: A4F.pgm
+mode: trinary
+resolution: 0.020
+origin: [-2.215, -11.434, 0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196

@@ -88,7 +88,7 @@ settings:
 # omniman_navigation/maps/ (rebuild omniman_navigation after adding one), or
 # give an absolute path. keepout is optional.
 maps:
-  A4F: {map: A4F.yaml}
+  A4F: {map: A4F.yaml, keepout: A4F_keepout.yaml}
   A1F: {map: A1F_v3.yaml, keepout: A1F_v3_keepout.yaml}
   B4F: {map: B4F.yaml}
 
