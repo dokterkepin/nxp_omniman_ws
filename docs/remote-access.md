@@ -1,11 +1,11 @@
 # Remote Access
 
 How to reach the robot PC and the lab PCs: SSH, files, headless GUI, the robot's own
-hotspot (Steam Deck), OpenVPN from outside, and sharing a mouse with Barrier.
+Wi-Fi (eduroam + hotspot), OpenVPN from outside, and sharing a mouse with Barrier.
 
 | I want to... | Go to |
 |---|---|
-| Drive the robot from the Steam Deck outdoors | [Robot hotspot](#robot-hotspot-steam-deck-link) |
+| Robot Wi-Fi, hotspot for the Steam Deck | [Robot Wi-Fi](#robot-wi-fi-eduroam--hotspot) |
 | Reach the lab from home or eduroam | [OpenVPN](#remote-access-via-openvpn) |
 | Log in without a password | [SSH keys](#passwordless-ssh-with-key-pairs) |
 | Copy files between machines | [rsync](#copy-files-between-machines) |
@@ -26,96 +26,106 @@ eduroam and lab addresses come from DHCP, so they can change. Check with `ip -br
 
 ---
 
-## Robot hotspot (Steam Deck link)
+## Robot Wi-Fi: eduroam + hotspot
 
-The robot PC makes its own Wi-Fi network. The Steam Deck joins it, so the two talk
-directly with low latency, no router, and the robot always has the same IP.
+The robot PC has two Wi-Fi cards, each with one job:
+
+| Card | Job | Address |
+|---|---|---|
+| Internal (`wlo1`) | Joins eduroam, gives internet | 172.19.27.36 (DHCP, can change) |
+| USB dongle (`wlx1027f5b18b44`) | Makes the hotspot `mypion` | 10.42.0.1 (fixed) |
 
 ```
-Robot PC (10.42.0.1)  <--- Wi-Fi --->  Steam Deck (10.42.0.87)
+            eduroam / internet
+                   |
+            wlo1 (172.19.27.36)
+  Robot PC  ---- NAT ----
+            wlx  (10.42.0.1)
+                   |
+       mypion: Steam Deck (10.42.0.87)
 ```
 
-### 1. Check the Wi-Fi status first
+**Why the Deck has internet on the hotspot:** a NetworkManager hotspot runs in `shared`
+mode (`ipv4.method shared`). The robot hands out 10.42.0.x addresses and forwards the Deck's traffic out through
+eduroam (NAT), like a home router.
 
-Run these on the robot PC before you make the hotspot.
+**One-way rule of NAT:** the Deck can open connections *out* to eduroam machines (that is
+how its Barrier client reaches the laptop's server). Eduroam machines cannot open
+connections *in* to the Deck. To reach the Deck from outside, jump through the robot:
 
 ```bash
-nmcli radio wifi                  # "enabled" - if not: nmcli radio wifi on
-nmcli device status               # lists the Wi-Fi interface name (type "wifi") and what it is connected to
-ip -br addr                       # IP address of each interface
+ssh -J pion-mm1@172.19.27.36 deck@10.42.0.87
 ```
 
-Note the Wi-Fi interface name (`wlp...` built in, or `wlx...` USB adapter). You need it for `ifname`.
-
-Does it support hotspot (access point) mode?
+From the big PC in the lab (LAN), go through the laptop's VPN address first:
 
 ```bash
-nmcli -f WIFI-PROPERTIES device show <interface>      # look for "AP: yes"
-sudo apt install iw
-iw list | grep -A10 "Supported interface modes"       # must list "AP"
+ssh -J dokterkepin@10.8.0.6 pion-mm1@172.19.27.36                          # robot
+ssh -J dokterkepin@10.8.0.6,pion-mm1@172.19.27.36 deck@10.42.0.87          # Steam Deck
 ```
 
-Can it be an access point and stay connected to eduroam at the same time?
+The laptop's eduroam address (172.19.40.84) is not reachable from the lab LAN, only `10.8.0.6` (its `tun0`).
+
+Why two cards: with only the internal card, starting the hotspot dropped eduroam.
+
+### See and control the connections
 
 ```bash
-iw list | grep -A8 "valid interface combinations"
+nmcli -f NAME,UUID,TYPE,DEVICE connection show     # every saved connection, and which card uses it
+sudo nmcli connection up Hotspot-2                  # start the hotspot
+sudo nmcli connection down Hotspot-2                # stop it
+nmcli device status                                 # each card and what it is connected to
 ```
 
-- A line with `#{ managed } <= 1, #{ AP } <= 1` means both at once on the **same** chip.
-- If it only shows `#{ AP } <= 1` (no `managed` in the same line), one chip cannot do both.
-  Turning the hotspot on drops eduroam on that interface. Use a second Wi-Fi adapter,
-  or Ethernet for internet, if you need both.
+`DEVICE` shows which card a connection is on (`--` means not active). On the robot today:
 
-### 2. Create the hotspot (once)
-
-```bash
-nmcli device wifi hotspot ifname <interface> ssid MyHotspot password <long-password>
+```
+NAME       TYPE  DEVICE
+Hotspot-2  wifi  wlx1027f5b18b44    <- active hotspot (SSID mypion, autoconnect yes)
+eduroam    wifi  wlo1
+Hotspot    wifi  --                 <- old, unused
+Hotspot-1  wifi  --                 <- old, unused
 ```
 
-Use a long password. Anyone who joins this network can send `/cmd_vel` to the robot.
-This command creates a saved connection named `Hotspot`.
+Each `nmcli device wifi hotspot` run adds a new profile. Remove old ones with
+`sudo nmcli connection delete Hotspot`.
 
-### 3. Start it by itself at boot
-
-By default the hotspot may not start after a reboot. Check, then turn it on:
+### Create the hotspot (once)
 
 ```bash
-nmcli -f connection.autoconnect connection show Hotspot
-sudo nmcli connection modify Hotspot connection.autoconnect yes
+nmcli device wifi hotspot ifname <wlx-dongle> ssid mypion password <long-password>   # saved as Hotspot, Hotspot-2, ...
+sudo nmcli connection modify Hotspot-2 connection.autoconnect yes   # start at boot (default is no)
 ```
 
-Manual control, if you need it:
+Use a long password: anyone on this network can send `/cmd_vel` to the robot.
+If the dongle is new, check it supports hotspot mode: `iw list | grep -A10 "Supported interface modes"` must list `AP`.
+
+### Steam Deck
+
+Join `mypion`. The Deck scripts use the robot address `10.42.0.1`
+(`ROBOT` in `start_robot.sh` and `save_map.sh`, `ROBOT_IP` in `start_deck.sh`).
+
+**Turn off Wi-Fi power save on the Deck.** It is on by default. The Deck's Wi-Fi chip then
+sleeps between packets, so anything the robot starts toward the Deck waits up to half a
+second (robot to Deck ping: avg 192 ms, max 491 ms). Joystick commands, SSH through the
+robot and RViz all feel laggy. With it off the same ping is avg 3.5 ms.
 
 ```bash
-sudo nmcli connection up Hotspot
-sudo nmcli connection down Hotspot
+nmcli -t -f NAME,TYPE connection show --active        # find the name, e.g. mypion
+nmcli connection modify "mypion" 802-11-wireless.powersave 2     # 2 = disable
+nmcli connection up "mypion"                          # reconnect (run on the Deck itself)
+iw dev wlan0 get power_save                           # must say: off
 ```
 
-### 4. Find the robot's hotspot address
+Do not use `sudo iw dev wlan0 set power_save off` alone: NetworkManager turns it back on
+at the next reconnect or reboot. The `nmcli` setting is saved in the connection profile and
+stays off. If you delete and re-add the `mypion` network, repeat it.
+
+Test the link in both directions (both should be a few ms, no spikes):
 
 ```bash
-ip -br addr show <interface>      # 10.42.0.x/24 (see the table above)
-```
-
-Put that address in the Deck scripts (`ROBOT` in `start_robot.sh` and `save_map.sh`,
-`ROBOT_IP` in `start_deck.sh`). It should stay the same between reboots. Use the robot address from the table above.
-
-### 5. On the Steam Deck
-
-Join `MyHotspot` from the Wi-Fi menu. The Deck has no internet while it is on this
-network. Switch back to eduroam when you need to update packages or pull the repo.
-
-Test it:
-
-```bash
-ping -c 2 10.42.0.1
-ssh pion-mm1@10.42.0.1
-```
-
-For 70 m outdoors, test the range first. 2.4 GHz reaches farther than 5 GHz:
-
-```bash
-sudo nmcli connection modify Hotspot 802-11-wireless.band bg
+ping -c 20 -i 0.5 10.42.0.1        # on the Deck
+ping -c 20 -i 0.5 10.42.0.87       # on the robot
 ```
 
 ---
