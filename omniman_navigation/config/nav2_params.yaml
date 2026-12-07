@@ -120,13 +120,13 @@ controller_server:
         cost_weight: 5.0
         threshold_to_consider: 0.5
       CostCritic:
-        cost_weight: 3.81
+        cost_weight: 6.0
         critical_cost: 300.0
         # true -> false. At 2000 batch x 56 steps this was ~112k full footprint
         # collision checks per iteration at 20 Hz. With inflation_radius now set
         # correctly (> circumscribed radius) the inflation gradient carries the
         # obstacle cost, so per-point lookup is enough.
-        consider_footprint: false
+        consider_footprint: true
       ConstraintCritic:
         cost_weight: 4.0
 
