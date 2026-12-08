@@ -15,4 +15,4 @@ place_area1: {x: -0.337, y: 0.674, yaw: -180.0}
 pick_area2: {x: 0.205, y: 0.519, yaw: 0.0}
 place_area2: {x: 0.100, y: -0.400, yaw: 90.0}
 a4f_lab: {x: 0.000, y: 0.000, yaw: 0.0}
-a4f_elevator: {x: 15.431, y: 12.388, yaw: 93.2}
+a4f_elevator: {x: 17.312, y: 11.340, yaw: -86.5}
