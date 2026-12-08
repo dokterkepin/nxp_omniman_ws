@@ -1,4 +1,4 @@
-image: A1F.pgm
+image: A1F_v4_keepout.pgm
 mode: trinary
 resolution: 0.020
 origin: [-11.748, -71.951, 0]

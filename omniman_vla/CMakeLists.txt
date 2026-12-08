@@ -31,6 +31,7 @@ install(PROGRAMS
   # commander: missions
   commander/pick_place_bt.py
   commander/building_trip.py
+  commander/building_b_trip.py
   commander/test_bt.py
   DESTINATION lib/${PROJECT_NAME}
 )

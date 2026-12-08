@@ -61,6 +61,8 @@ settings:
   # straight ahead stays above door_open_ahead_m for door_open_hold_s.
   door_half_angle_deg: 15.0
   door_open_ahead_m: 2.0
+  # Inside the car the door is behind: it counts as closed below this.
+  door_open_behind_m: 1.5
   door_open_hold_s: 0.5
   # Straight ahead in the scan's own angles (0 when the lidar is not turned).
   lidar_front_deg: 0.0
