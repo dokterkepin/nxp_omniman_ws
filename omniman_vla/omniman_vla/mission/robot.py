@@ -7,15 +7,14 @@ import time
 
 import yaml
 from control_msgs.msg import JointTrajectoryControllerState
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
-from nav2_msgs.srv import LoadMap
+from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import Odometry
 from omniman_interfaces.msg import ControlOwner
 from omniman_interfaces.srv import AcquireControl, ReleaseControl, RunPolicy
 from interfaces.msg import InferenceStatus
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
-from sensor_msgs.msg import CompressedImage, JointState, LaserScan
-from std_msgs.msg import Bool, Int32, String
+from sensor_msgs.msg import CompressedImage, JointState
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from trajectory_msgs.msg import JointTrajectory
 from vision_msgs.msg import Detection2DArray
@@ -116,12 +115,6 @@ class Robot:
         self.camera_at = 0.0            # when the latest camera frame arrived
         self.ctrl_reference = {}        # arm_controller: the trajectory point it is tracking
         self.ctrl_error = {}            # arm_controller: tracking error per joint
-        self.amcl_pose = None           # (x, y, yaw) in the map, from AMCL
-        self.amcl_at = 0.0              # when it arrived (monotonic)
-        self.scan = None                # the latest /scan
-        self.scan_at = 0.0              # when it arrived (monotonic)
-        self.floor = None               # the floor last confirmed on /elevator/arrived
-        self.floor_at = 0.0             # when it arrived (monotonic)
 
         nav.create_subscription(ControlOwner, '/control/owner',
                                 lambda m: setattr(self, 'owner', m.owner), LATCHED)
@@ -151,15 +144,6 @@ class Robot:
         # picture older than some moment (the policy) waits for a newer frame.
         nav.create_subscription(CompressedImage, '/image_raw/compressed', self._on_camera,
                                 qos_profile_sensor_data)
-        # Where AMCL thinks the robot is - SwitchMap waits for it to agree with
-        # the place it was told. Same QoS as AMCL publishes it with.
-        nav.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self._on_amcl,
-                                LATCHED)
-        # The lidar, for WaitDoorOpen (the free distance in front or behind).
-        nav.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
-        # The floor the elevator arrived at, confirmed by a person (WaitFloor):
-        #   ros2 topic pub --once /elevator/arrived std_msgs/msg/Int32 "{data: 1}"
-        nav.create_subscription(Int32, '/elevator/arrived', self._on_floor, 10)
         self.target_pub = nav.create_publisher(String, '/visual_align/target', LATCHED)
         self.arm_pub = nav.create_publisher(JointTrajectory, ARM_TOPIC, 10)
 
@@ -169,9 +153,6 @@ class Robot:
         self.align_stop = nav.create_client(Trigger, '/visual_align/stop')
         self.policy_run = nav.create_client(RunPolicy, '/policy_runner/run')
         self.policy_stop = nav.create_client(Trigger, '/policy_runner/stop')
-        # The keepout mask's map server (nav2_launch.py: filter_mask_server). The
-        # map's own one is BasicNavigator's change_maps_srv.
-        self.mask_load = nav.create_client(LoadMap, '/filter_mask_server/load_map')
 
     def _on_odom(self, msg):
         t = msg.twist.twist
@@ -208,17 +189,6 @@ class Robot:
 
     def _on_camera(self, msg):
         self.camera_at = self.now()
-
-    def _on_amcl(self, msg):
-        p, q = msg.pose.pose.position, msg.pose.pose.orientation
-        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
-        self.amcl_pose, self.amcl_at = (p.x, p.y, yaw), time.monotonic()
-
-    def _on_scan(self, msg):
-        self.scan, self.scan_at = msg, time.monotonic()
-
-    def _on_floor(self, msg):
-        self.floor, self.floor_at = msg.data, time.monotonic()
 
     def now(self):
         """This node's ROS time, in seconds."""
@@ -302,29 +272,6 @@ class Robot:
         if self.still_at is None:
             return None
         return max(self.still_at, self.arm_arrived_at)
-
-    def free_distance(self, facing='front'):
-        """(metres, beams) - the median /scan range within door_half_angle_deg
-        of straight ahead ('front') or straight behind ('back'), counting only
-        valid beams; (None, 0) without a recent scan or a valid beam. Straight
-        ahead is scan angle lidar_front_deg (0 when the lidar frame is not
-        turned on the robot, as in the URDF)."""
-        scan = self.scan
-        if scan is None or time.monotonic() - self.scan_at > 1.0:
-            return None, 0
-        centre = math.radians(float(self.settings['lidar_front_deg'])
-                              + (180.0 if facing == 'back' else 0.0))
-        half = math.radians(float(self.settings['door_half_angle_deg']))
-        ranges = []
-        for i, r in enumerate(scan.ranges):
-            angle = scan.angle_min + i * scan.angle_increment
-            off = math.atan2(math.sin(angle - centre), math.cos(angle - centre))
-            if abs(off) <= half and math.isfinite(r) and scan.range_min <= r <= scan.range_max:
-                ranges.append(r)
-        if not ranges:
-            return None, 0
-        ranges.sort()
-        return ranges[len(ranges) // 2], len(ranges)
 
     def release(self, owner=NAV):
         req = ReleaseControl.Request()

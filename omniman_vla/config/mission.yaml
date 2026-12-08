@@ -53,44 +53,17 @@ settings:
   # now; it fails if they never agree within this long.
   holding_timeout_s: 5.0
 
-  # ---- trips between maps (building_trip.py) ----
-  # SwitchMap: after loading a map, AMCL is told the robot is at the place and
-  # must agree within this distance and angle; it gives up after
-  # switch_map_timeout_s.
-  relocalize_tolerance_m: 0.30
-  relocalize_tolerance_deg: 15.0
-  switch_map_timeout_s: 15.0
-  # DriveStraight (into and out of the elevator), m/s.
+  # ---- elevator trip (building_trip.py) ----
+  # Speed and distance of the straight drive into the elevator.
   drive_speed: 0.10
-  # How far DriveStraight goes into the elevator - and back out, so the robot
-  # ends at the elevator place of the new floor. Set the elevator places on
-  # both floors at the same distance from the door, facing it.
   elevator_drive_m: 1.50
-  # WaitDoorOpen: the lidar's free distance straight ahead / behind, as the
-  # median of the beams within door_half_angle_deg of that direction. The door
-  # is open when it is above door_open_ahead_m (from the elevator place, the
-  # closed door about 1 m away) or door_open_behind_m (from inside the car,
-  # door just behind) for door_open_hold_s. Watch the step's log line in front
-  # of the real elevator and set them between the closed and open readings.
+  # The door is open when the median lidar range within door_half_angle_deg of
+  # straight ahead stays above door_open_ahead_m for door_open_hold_s.
   door_half_angle_deg: 15.0
   door_open_ahead_m: 2.0
-  door_open_behind_m: 1.5
   door_open_hold_s: 0.5
-  # Straight ahead in the scan's own angles: 0 when the lidar frame is not
-  # turned on the robot (omniman.urdf.xacro: lidar_fixed_joint rpy 0 0 0).
+  # Straight ahead in the scan's own angles (0 when the lidar is not turned).
   lidar_front_deg: 0.0
-  # Give up waiting for the door / for the floor confirmation after this long;
-  # 0 = wait for ever (a person is pressing the buttons).
-  door_wait_timeout_s: 0.0
-  floor_wait_timeout_s: 0.0
-
-# Maps for trips between floors and buildings (SwitchMap). A file name is in
-# omniman_navigation/maps/ (rebuild omniman_navigation after adding one), or
-# give an absolute path. keepout is optional.
-maps:
-  A4F: {map: A4F.yaml, keepout: A4F_keepout.yaml}
-  A1F: {map: A1F_v3.yaml}
-  B4F: {map: B4F.yaml}
 
 # Is the gripper holding something? (grasp_monitor.py - read by the node from
 # this file directly; saved edits apply within a second.)

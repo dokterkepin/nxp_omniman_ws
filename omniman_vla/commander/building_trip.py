@@ -1,97 +1,141 @@
 #!/usr/bin/env python3
 """
-Building trip, part 1: from the lab on the 4th floor of building A, down the
-elevator, to the exit on the 1st floor. A person presses the elevator buttons
-and confirms the floor; everything else is autonomous.
+4th floor trip with the plain Nav2 API: lab -> elevator door -> wait for the
+door to open -> drive into the car, then stop.
 
-    building trip                      mission
-     ├─ start on A4F                   SwitchMap: map A4F, AMCL at a4f_lab
-     ├─ to the elevator                Navigate: a4f_elevator (facing the door)
-     ├─ door opens                     WaitDoorOpen: free distance ahead
-     ├─ into the car                   DriveStraight: +elevator_drive_m
-     ├─ ride down                      WaitFloor: 1 (a person confirms on /elevator/arrived)
-     ├─ door opens behind              WaitDoorOpen: free distance behind
-     ├─ out of the car                 DriveStraight: -elevator_drive_m (backwards)
-     ├─ now on A1F                     SwitchMap: map A1F, AMCL at a1f_elevator
-     └─ to the exit                    Navigate: a1f_exit
+  1. Send a Nav2 goal to a4f_elevator (poses.yaml, facing the door). If Nav2
+     aborts, send it again, until it arrives.
+  2. Watch /scan until the space straight ahead is free (the door is open).
+  3. Drive straight forward elevator_drive_m (Nav2 drive_on_heading).
 
-The inside of the elevator is on no map: the robot drives straight in and
-straight back out, so it ends where it started relative to the door - which
-is why a4f_elevator and a1f_elevator must be at the same distance from their
-doors, facing them. Mecanum drives backwards just as well, so it never turns
-in the car.
-
-Needs, before it can run:
-  - maps A4F and A1F (mission.yaml `maps:`) in omniman_navigation/maps/
-  - places in poses.yaml, each in its own map's coordinates:
-      a4f_lab, a4f_elevator   (map A4F)
-      a1f_elevator, a1f_exit  (map A1F)
-  - Nav2 with the drive_on_heading behaviour (nav2_params.yaml) and the
-    control arbiter (control_launch.py)
-Settings (door distances, speeds, timeouts) in config/mission.yaml.
+Needs: Nav2 running on map A4F with the robot localised (set the pose in
+RViz), and the place a4f_elevator in poses.yaml. Settings (door distance,
+speed, ride distance) are in config/mission.yaml.
 
 Run:  ros2 run omniman_vla building_trip.py
-      ros2 run omniman_vla building_trip.py a4f   4th floor only: lab ->
-          elevator -> wait for the door -> into the car, then stop (needs
-          only map A4F and the places a4f_lab, a4f_elevator)
 """
 
+import math
 import os
-import sys
+import time
+from typing import Any
 
-import py_trees
-from rclpy.utilities import remove_ros_args
+import rclpy
+import yaml
+from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import PoseStamped
+from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import LaserScan
 
-from omniman_vla.mission import (Abort, DriveStraight, Navigate, SwitchMap, WaitDoorOpen,
-                                 WaitFloor, run_mission)
-from omniman_vla.mission.steps import map_path
-
-ONLY_A4F = 'a4f' in remove_ros_args(sys.argv)[1:]
-MAPS = ['A4F'] if ONLY_A4F else ['A4F', 'A1F']
-PLACES = (['a4f_lab', 'a4f_elevator'] if ONLY_A4F else
-          ['a4f_lab', 'a4f_elevator', 'a1f_elevator', 'a1f_exit'])
-START = 'a4f_lab'
+PLACE = 'a4f_elevator'
 
 
-def missing(robot):
-    """What this mission needs that is not there yet, as a list of lines."""
-    lines = []
-    maps = robot.cfg.get('maps') or {}
-    for name in MAPS:
-        if name not in maps:
-            lines.append(f'map {name}: not under `maps:` in mission.yaml')
-            continue
-        for key in ('map', 'keepout'):
-            if maps[name].get(key) and not os.path.exists(map_path(maps[name][key])):
-                lines.append(f'map {name}: {key} file {map_path(maps[name][key])} not found')
-    lines += [f'place {p}: not in poses.yaml' for p in PLACES if p not in robot.cfg['poses']]
-    return lines
+def load_config():
+    config_dir = os.path.join(get_package_share_directory('omniman_vla'), 'config')
+    with open(os.path.join(config_dir, 'mission.yaml')) as f:
+        settings = yaml.safe_load(f)['settings']
+    with open(os.path.join(config_dir, 'poses.yaml')) as f:
+        poses = yaml.safe_load(f)
+    return settings, poses
 
 
-def build(robot):
-    problems = missing(robot)
-    if problems:
-        return Abort(robot, 'missing - ' + '; '.join(problems))
-    ride = float(robot.settings['elevator_drive_m'])
-    if ONLY_A4F:
-        return py_trees.composites.Sequence('4th floor trip', memory=True, children=[
-            SwitchMap(robot, 'A4F', 'a4f_lab'),
-            Navigate(robot, 'a4f_elevator'),
-            WaitDoorOpen(robot, 'front'),
-            DriveStraight(robot, +ride),
-        ])
-    return py_trees.composites.Sequence('building trip', memory=True, children=[
-        SwitchMap(robot, 'A4F', 'a4f_lab'),
-        Navigate(robot, 'a4f_elevator'),
-        WaitDoorOpen(robot, 'front'),
-        DriveStraight(robot, +ride),
-        WaitFloor(robot, 1),
-        WaitDoorOpen(robot, 'back'),
-        DriveStraight(robot, -ride),
-        SwitchMap(robot, 'A1F', 'a1f_elevator'),
-        Navigate(robot, 'a1f_exit'),
-    ])
+def make_pose(nav, place):
+    pose = PoseStamped()
+    pose.header.frame_id = 'map'
+    pose.header.stamp = nav.get_clock().now().to_msg()
+    pose.pose.position.x = float(place['x'])
+    pose.pose.position.y = float(place['y'])
+    yaw = math.radians(float(place['yaw']))
+    pose.pose.orientation.z = math.sin(yaw / 2.0)
+    pose.pose.orientation.w = math.cos(yaw / 2.0)
+    return pose
+
+
+def free_distance(scan, settings):
+    """Median range within door_half_angle_deg of straight ahead, or None."""
+    if scan is None:
+        return None
+    centre = math.radians(float(settings['lidar_front_deg']))
+    half = math.radians(float(settings['door_half_angle_deg']))
+    ranges = []
+    for i, r in enumerate(scan.ranges):
+        angle = scan.angle_min + i * scan.angle_increment
+        off = math.atan2(math.sin(angle - centre), math.cos(angle - centre))
+        if abs(off) <= half and math.isfinite(r) and scan.range_min <= r <= scan.range_max:
+            ranges.append(r)
+    if not ranges:
+        return None
+    ranges.sort()
+    return ranges[len(ranges) // 2]
+
+
+def main():
+    rclpy.init()
+    nav = BasicNavigator(node_name='building_trip')
+    log = nav.get_logger()
+    settings, poses = load_config()
+    if PLACE not in poses:
+        log.error(f'place {PLACE} is not in poses.yaml')
+        return
+
+    latest: dict[str, Any] = {'scan': None, 'at': 0.0}
+
+    def on_scan(msg):
+        latest['scan'], latest['at'] = msg, time.monotonic()
+
+    nav.create_subscription(LaserScan, '/scan', on_scan, qos_profile_sensor_data)
+
+    log.info('waiting for Nav2...')
+    nav.nav_to_pose_client.wait_for_server()
+    nav.drive_on_heading_client.wait_for_server()
+
+    try:
+        while True:
+            log.info(f'going to {PLACE}')
+            nav.goToPose(make_pose(nav, poses[PLACE]))
+            while not nav.isTaskComplete():
+                pass
+            result = nav.getResult()
+            if result == TaskResult.SUCCEEDED:
+                break
+            log.warn(f'Nav2 did not reach {PLACE} ({result.name}), sending it again')
+            time.sleep(1.0)
+        log.info(f'at {PLACE}')
+
+        need = float(settings['door_open_ahead_m'])
+        hold = float(settings['door_open_hold_s'])
+        open_since, last_log = None, 0.0
+        while True:
+            rclpy.spin_once(nav, timeout_sec=0.1)
+            fresh = time.monotonic() - latest['at'] < 1.0
+            dist = free_distance(latest['scan'], settings) if fresh else None
+            now = time.monotonic()
+            if dist is not None and dist > need:
+                open_since = open_since or now
+                if now - open_since >= hold:
+                    break
+            else:
+                open_since = None
+            if now - last_log > 2.0:
+                shown = 'no scan' if dist is None else f'{dist:.2f} m'
+                log.info(f'waiting for the door: {shown} free ahead, open above {need:.2f} m')
+                last_log = now
+        log.info('door open')
+
+        ride = float(settings['elevator_drive_m'])
+        speed = float(settings['drive_speed'])
+        nav.driveOnHeading(ride, speed, int(ride / speed * 2.0 + 10.0))
+        while not nav.isTaskComplete():
+            pass
+        log.info(f'drive in: {nav.getResult().name}')
+    except KeyboardInterrupt:
+        nav.cancelTask()
+        log.warn('stopped')
+    finally:
+        nav.destroy_node()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':
-    run_mission(build, node_name='building_trip', initial_pose=START)
+    main()
