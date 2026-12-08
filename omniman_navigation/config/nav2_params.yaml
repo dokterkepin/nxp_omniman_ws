@@ -134,15 +134,36 @@ planner_server:
   ros__parameters:
     expected_planner_frequency: 20.0
     planner_plugins: ["GridBased"]
+    # Smac Planner 2D: grid A* that adds each cell's inflation cost to the
+    # price of driving through it (cost_travel_multiplier), so paths keep to
+    # the middle of corridors where there is room. Only the inscribed zone
+    # blocks a path, so narrow places stay plannable. Works with mecanum (no
+    # car-like turning limits). The global inflation band below must reach
+    # the corridor centre for this to work. To go back to NavFn:
+    #   plugin: "nav2_navfn_planner::NavfnPlanner"
+    #   tolerance: 0.25
+    #   use_astar: false
+    #   allow_unknown: true
     GridBased:
-      # Jazzy renamed nav2 plugin classes from "pkg/Class" to "pkg::Class".
-      plugin: "nav2_navfn_planner::NavfnPlanner"
-      # Raised from 0.05 as a direct consequence of the larger inflation_radius:
-      # with a 0.45 m inflation, a goal set close to a wall falls in inflated
-      # space and NavFn would fail to plan at all with a 5 cm tolerance.
+      plugin: "nav2_smac_planner::SmacPlanner2D"
       tolerance: 0.25
-      use_astar: false
       allow_unknown: true
+      downsample_costmap: false
+      downsampling_factor: 1
+      max_iterations: 1000000
+      max_on_approach_iterations: 1000
+      # The default tree replans every second; give up on a plan after 2 s.
+      max_planning_time: 2.0
+      # Higher keeps paths further from walls (more centred), lower makes
+      # them shorter and closer.
+      cost_travel_multiplier: 2.0
+      use_final_approach_orientation: false
+      terminal_checking_interval: 5000
+      smoother:
+        max_iterations: 1000
+        w_smooth: 0.3
+        w_data: 0.2
+        tolerance: 1.0e-10
 
 behavior_server:
   ros__parameters:
@@ -362,13 +383,13 @@ global_costmap:
         filter_info_topic: "/costmap_filter_info"
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0
-        # Must exceed the circumscribed radius or the inflation layer cannot
-        # produce a usable cost gradient. With the measured footprint that is
-        # sqrt(0.127^2 + 0.160^2) = 0.204 m - considerably smaller than the
-        # 0.31 m implied by the earlier guessed footprint, so this comes down
-        # from 0.45 and is less likely to make doorways unplannable.
-        inflation_radius: 0.25
+        # Smac 2D centring: the cost band must reach the middle of a corridor
+        # (radius about half the corridor width), with a gentle fall-off so
+        # every step toward a wall costs a bit more. Was 3.0 / 0.25 with NavFn.
+        # The local costmap keeps its narrow band so MPPI does not hesitate in
+        # doors.
+        cost_scaling_factor: 2.0
+        inflation_radius: 1.0
       always_send_full_costmap: true
 
 # --- Keepout filter support -------------------------------------------------
