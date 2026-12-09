@@ -7,6 +7,7 @@ Plain Nav2 helpers for the elevator trips (building_trip.py, building_b_trip.py)
     trip.drive(1.5)                    straight forward (drive_on_heading)
     trip.wait_door('back', False)      lidar: door behind closed
     trip.switch_map('A1F_v4', 'a1f_elevator')   load map + keepout, AMCL at the place
+    trip.set_pose('b1f_enter')         AMCL at the place, on the current map
 
 Places come from config/poses.yaml, settings from config/mission.yaml, maps
 from omniman_navigation/maps.
@@ -163,15 +164,25 @@ class Trip:
                 last_log = now
 
     def drive(self, distance):
-        """Straight forward distance metres; False if Nav2 stopped it."""
+        """Straight forward `distance` metres. Whenever Nav2 stops the drive
+        (something in the way), wait a second and drive the rest, until the
+        whole distance is done."""
         speed = float(self.settings['drive_speed'])
-        self.log.info(f'driving forward {distance:.2f} m')
-        self.nav.driveOnHeading(distance, speed, int(distance / speed * 2.0 + 10.0))
-        while not self.nav.isTaskComplete():
-            pass
-        result = self.nav.getResult()
-        self.log.info(f'drive: {result.name}')
-        return result == TaskResult.SUCCEEDED
+        left = distance
+        while left > 0.05:
+            self.log.info(f'driving forward {left:.2f} m')
+            self.nav.driveOnHeading(left, speed, int(left / speed * 2.0 + 10.0))
+            travelled = 0.0
+            while not self.nav.isTaskComplete():
+                feedback = self.nav.getFeedback()
+                if feedback is not None:
+                    travelled = float(feedback.distance_traveled)
+            result = self.nav.getResult()
+            if result == TaskResult.SUCCEEDED:
+                return
+            left -= travelled
+            self.log.warn(f'drive stopped ({result.name}), {left:.2f} m left, trying again')
+            time.sleep(1.0)
 
     def _load(self, client, path, what):
         if not client.wait_for_service(timeout_sec=10.0):
@@ -189,18 +200,31 @@ class Trip:
 
     def switch_map(self, name, place):
         """Load map `name` and its keepout, then tell AMCL the robot is at
-        `place` (in the new map) and clear the costmaps."""
-        self.log.info(f'switching to map {name}, robot at {place}')
-        if not self._load(self.map_client, map_file(name), 'map'):
-            return False
-        if not self._load(self.mask_client, keepout_file(name), 'keepout'):
-            return False
+        `place` (in the new map). Tries again until it works."""
+        while True:
+            self.log.info(f'switching to map {name}, robot at {place}')
+            if (self._load(self.map_client, map_file(name), 'map')
+                    and self._load(self.mask_client, keepout_file(name), 'keepout')):
+                break
+            self.log.warn('map switch failed, trying again')
+            time.sleep(2.0)
         time.sleep(1.0)
-        self.nav.setInitialPose(self.pose(place))
-        time.sleep(2.0)
-        self.nav.clearAllCostmaps()
+        self.set_pose(place)
         self.log.info(f'on map {name}')
-        return True
+
+    def set_pose(self, place):
+        """Tell AMCL the robot stands at `place` (in the current map), then
+        clear the costmaps. The robot must really be there."""
+        pub = self.nav.initial_pose_pub
+        end = time.monotonic() + 10.0
+        while pub.get_subscription_count() == 0 and time.monotonic() < end:
+            time.sleep(0.2)
+        self.log.info(f'robot at {place}')
+        for _ in range(2):
+            self.nav.setInitialPose(self.pose(place))
+            time.sleep(1.0)
+        time.sleep(1.0)
+        self.nav.clearAllCostmaps()
 
     def stop(self):
         self.nav.cancelTask()

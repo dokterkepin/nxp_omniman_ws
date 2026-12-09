@@ -19,4 +19,4 @@ a4f_elevator: {x: 17.312, y: 11.340, yaw: -86.5}
 a1f_elevator: {x: -1.760, y: 0.439, yaw: -0.7}
 b1f_elevator: {x: -10.880, y: -46.301, yaw: 53.0}
 b4f_elevator: {x: 0.000, y: 0.000, yaw: 0.0}
-b4f_room: {x: 1.962, y: 9.637, yaw: 177.7}
+b4f_office: {x: 1.962, y: 9.637, yaw: 177.7}

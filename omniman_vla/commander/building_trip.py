@@ -31,16 +31,12 @@ def main():
                 trip.log.error(line)
             return
         trip.wait_for_nav2()
-        input('Building A trip. Press Enter to start (the robot will move)... ')
 
         trip.go('a4f_elevator')
         trip.wait_door('front', True)
-        if not trip.drive(float(trip.settings['elevator_drive_m'])):
-            trip.log.error('could not drive into the elevator - stopping')
-            return
+        trip.drive(float(trip.settings['elevator_drive_m']))
         trip.wait_door('back', False)
-        if not trip.switch_map(NEXT_MAP, 'a1f_elevator'):
-            return
+        trip.switch_map(NEXT_MAP, 'a1f_elevator')
         trip.go('a1f_exit')
         trip.log.info('building A trip done')
     except KeyboardInterrupt:
