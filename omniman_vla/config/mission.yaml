@@ -66,6 +66,12 @@ settings:
   door_open_hold_s: 0.5
   # Straight ahead in the scan's own angles (0 when the lidar is not turned).
   lidar_front_deg: 0.0
+  # After a map switch, how long the robot waits for the cleared costmaps to
+  # fill with the lidar (a closed door shows up) before the next goal is sent.
+  map_switch_settle_s: 3.0
+  # After the robot arrives inside the elevator, how long it stands still
+  # before the map is switched: the door closes and the car sets off.
+  elevator_close_wait_s: 5.0
 
 # Is the gripper holding something? (grasp_monitor.py - read by the node from
 # this file directly; saved edits apply within a second.)

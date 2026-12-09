@@ -275,6 +275,11 @@ class Trip:
                     and rclpy.time.Time.from_msg(msg.header.stamp) > cleared)
 
         self._wait('global costmap', costmap_ready, 20.0)
+        settle = float(self.settings.get('map_switch_settle_s', 3.0))
+        self.log.info(f'waiting {settle:.0f} s for the costmaps to fill with the lidar')
+        end = time.monotonic() + settle
+        while time.monotonic() < end:
+            rclpy.spin_once(self.nav, timeout_sec=0.1)
         self.log.info(f'on map {name}, ready')
 
     def set_pose(self, place):
@@ -310,6 +315,13 @@ class Trip:
                     return
             self.log.warn(f'AMCL has not accepted {place} yet (try {attempt + 1}/3)')
         self.log.warn(f'AMCL never confirmed {place}, going on')
+
+    def wait(self, seconds, why):
+        """Stand still for `seconds`."""
+        self.log.info(f'waiting {seconds:.0f} s: {why}')
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            rclpy.spin_once(self.nav, timeout_sec=0.1)
 
     def stop(self):
         self.nav.cancelTask()

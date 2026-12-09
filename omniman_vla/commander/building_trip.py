@@ -5,8 +5,9 @@ Building A trip: lab on 4F -> elevator -> ride down -> exit on 1F.
   1. Nav2 to a4f_elevator (inside the car), sent again until it arrives. While
      the door is shut Nav2 keeps failing and replanning; once it opens the
      robot drives in.
-  2. Straight away: switch to map A1F with the robot at a1f_elevator (the same
-     spot inside the car, in the A1F map).
+  2. Wait elevator_close_wait_s for the door to close, then switch to map
+     A1F with the robot at a1f_elevator (the same spot inside the car,
+     in the A1F map).
   3. Nav2 to a1f_exit, sent again until it arrives. The car is moving, the
      door is shut and Nav2 keeps failing; once it opens on 1F the robot
      drives out.
@@ -34,6 +35,7 @@ def main():
         trip.wait_for_nav2()
 
         trip.go('a4f_elevator')
+        trip.wait(float(trip.settings['elevator_close_wait_s']), 'the elevator door closes')
         trip.switch_map(NEXT_MAP, 'a1f_elevator')
         trip.go('a1f_exit')
         trip.log.info('building A trip done')
