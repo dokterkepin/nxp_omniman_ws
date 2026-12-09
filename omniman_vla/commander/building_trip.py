@@ -2,6 +2,8 @@
 """
 Building A trip: lab on 4F -> elevator -> ride down -> exit on 1F.
 
+  0. The robot stands in the lab at a4f_lab (0, 0); the trip tells AMCL it is
+     there, so nobody sets the pose in RViz.
   1. Nav2 to a4f_elevator (facing the door), sent again until it arrives.
   2. Wait for the door ahead to open, drive straight into the car.
   3. Wait for the door behind to close, switch to map A1F with the robot at
@@ -10,8 +12,8 @@ Building A trip: lab on 4F -> elevator -> ride down -> exit on 1F.
      the door is shut and Nav2 keeps failing; once it opens on 1F the path
      is free and the robot drives out.
 
-Needs: Nav2 running on map A4F, robot localised (set the pose in RViz), and
-the places a4f_elevator (A4F), a1f_elevator and a1f_exit (A1F) in poses.yaml.
+Needs: Nav2 running on map A4F, and the places a4f_lab and a4f_elevator (A4F),
+a1f_elevator and a1f_exit (A1F) in poses.yaml.
 
 Run:  ros2 run omniman_vla building_trip.py
 """
@@ -19,7 +21,7 @@ Run:  ros2 run omniman_vla building_trip.py
 from omniman_vla.trip import Trip
 
 NEXT_MAP = 'A1F_v4'
-PLACES = ['a4f_elevator', 'a1f_elevator', 'a1f_exit']
+PLACES = ['a4f_lab', 'a4f_elevator', 'a1f_elevator', 'a1f_exit']
 
 
 def main():
@@ -31,6 +33,7 @@ def main():
                 trip.log.error(line)
             return
         trip.wait_for_nav2()
+        trip.set_pose('a4f_lab')
 
         trip.go('a4f_elevator')
         trip.wait_door('front', True)
