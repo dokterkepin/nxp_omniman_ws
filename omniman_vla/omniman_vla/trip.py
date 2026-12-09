@@ -21,15 +21,36 @@ from typing import Any, Optional
 import rclpy
 import yaml
 from ament_index_python.packages import get_package_share_directory
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
 from nav2_msgs.srv import LoadMap
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
-from rclpy.qos import qos_profile_sensor_data
+from nav_msgs.msg import OccupancyGrid
+from rclpy.qos import (DurabilityPolicy, QoSProfile, ReliabilityPolicy,
+                       qos_profile_sensor_data)
 from sensor_msgs.msg import LaserScan
 
 
 def map_file(name):
     return os.path.join(get_package_share_directory('omniman_navigation'), 'maps', name + '.yaml')
+
+
+def pgm_size(path):
+    with open(path, 'rb') as f:
+        tokens: list = []
+        while len(tokens) < 4:
+            tokens += f.readline().split(b'#')[0].split()
+    return int(tokens[1]), int(tokens[2])
+
+
+def map_expected(yaml_path):
+    """(origin_x, origin_y, width, height in cells) of a map yaml."""
+    with open(yaml_path) as f:
+        meta = yaml.safe_load(f)
+    image = meta['image']
+    if not os.path.isabs(image):
+        image = os.path.join(os.path.dirname(yaml_path), image)
+    width, height = pgm_size(image)
+    return float(meta['origin'][0]), float(meta['origin'][1]), width, height
 
 
 def keepout_file(name):
@@ -43,11 +64,7 @@ def keepout_file(name):
     image = meta['image']
     if not os.path.isabs(image):
         image = os.path.join(os.path.dirname(path), image)
-    with open(image, 'rb') as f:
-        tokens: list = []
-        while len(tokens) < 4:
-            tokens += f.readline().split(b'#')[0].split()
-    width, height = int(tokens[1]), int(tokens[2])
+    width, height = pgm_size(image)
     out_dir = '/tmp/omniman_keepout'
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, name + '_keepout')
@@ -72,6 +89,17 @@ class Trip:
             self.poses = yaml.safe_load(f) or {}
         self.latest: dict[str, Any] = {'scan': None, 'at': 0.0}
         self.nav.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
+        self.seen: dict[str, Any] = {'map': None, 'mask': None, 'costmap': None, 'amcl': None}
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        volatile = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE)
+        for key, topic, kind, qos in (
+                ('map', '/map', OccupancyGrid, latched),
+                ('mask', '/keepout_filter_mask', OccupancyGrid, latched),
+                ('costmap', '/global_costmap/costmap', OccupancyGrid, volatile),
+                ('amcl', '/amcl_pose', PoseWithCovarianceStamped, latched)):
+            self.nav.create_subscription(
+                kind, topic, lambda msg, key=key: self.seen.__setitem__(key, msg), qos)
         self.map_client = self.nav.create_client(LoadMap, '/map_server/load_map')
         self.mask_client = self.nav.create_client(LoadMap, '/filter_mask_server/load_map')
 
@@ -198,33 +226,90 @@ class Trip:
             return False
         return True
 
+    def _wait(self, what, check, timeout):
+        """Spin until check() is true; False (with a warning) on timeout."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            rclpy.spin_once(self.nav, timeout_sec=0.1)
+            if check():
+                return True
+        self.log.warn(f'{what}: not confirmed after {timeout:.0f} s, going on')
+        return False
+
+    def _is_map(self, key, yaml_path, tolerance):
+        """The latest message on `key` is the map in yaml_path: same origin,
+        and the same size unless the topic is a costmap (other resolution)."""
+        msg = self.seen[key]
+        if msg is None:
+            return False
+        ox, oy, width, height = map_expected(yaml_path)
+        info = msg.info
+        same_origin = (abs(info.origin.position.x - ox) < tolerance
+                       and abs(info.origin.position.y - oy) < tolerance)
+        if key == 'costmap':
+            return same_origin
+        return same_origin and info.width == width and info.height == height
+
     def switch_map(self, name, place):
-        """Load map `name` and its keepout, then tell AMCL the robot is at
-        `place` (in the new map). Tries again until it works."""
+        """Load map `name` and its keepout, wait until both are really there,
+        tell AMCL the robot is at `place` (in the new map) and wait until AMCL
+        agrees, then clear the costmaps and wait until the global costmap has
+        the new map. Tries again until the loading works."""
+        mask = keepout_file(name)
         while True:
             self.log.info(f'switching to map {name}, robot at {place}')
             if (self._load(self.map_client, map_file(name), 'map')
-                    and self._load(self.mask_client, keepout_file(name), 'keepout')):
+                    and self._load(self.mask_client, mask, 'keepout')):
                 break
             self.log.warn('map switch failed, trying again')
             time.sleep(2.0)
-        time.sleep(1.0)
+        self._wait('map', lambda: self._is_map('map', map_file(name), 1e-3), 20.0)
+        self._wait('keepout', lambda: self._is_map('mask', mask, 1e-3), 20.0)
         self.set_pose(place)
-        self.log.info(f'on map {name}')
+        cleared = self.nav.get_clock().now()
+        self.nav.clearAllCostmaps()
+
+        def costmap_ready():
+            msg = self.seen['costmap']
+            return (msg is not None and self._is_map('costmap', map_file(name), 0.06)
+                    and rclpy.time.Time.from_msg(msg.header.stamp) > cleared)
+
+        self._wait('global costmap', costmap_ready, 20.0)
+        self.log.info(f'on map {name}, ready')
 
     def set_pose(self, place):
-        """Tell AMCL the robot stands at `place` (in the current map), then
-        clear the costmaps. The robot must really be there."""
+        """Tell AMCL the robot stands at `place` (in the current map) and wait
+        until AMCL reports a pose close to it. The robot must really be there."""
+        target = self.poses[place]
+        want_yaw = math.radians(float(target['yaw']))
         pub = self.nav.initial_pose_pub
         end = time.monotonic() + 10.0
         while pub.get_subscription_count() == 0 and time.monotonic() < end:
             time.sleep(0.2)
-        self.log.info(f'robot at {place}')
-        for _ in range(2):
+        for attempt in range(3):
+            sent = self.nav.get_clock().now()
+            self.log.info(f'robot at {place}: telling AMCL')
             self.nav.setInitialPose(self.pose(place))
-            time.sleep(1.0)
-        time.sleep(1.0)
-        self.nav.clearAllCostmaps()
+
+            def agrees():
+                msg = self.seen['amcl']
+                if msg is None or rclpy.time.Time.from_msg(msg.header.stamp) <= sent:
+                    return False
+                p, q = msg.pose.pose.position, msg.pose.pose.orientation
+                yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y),
+                                 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+                off = math.atan2(math.sin(yaw - want_yaw), math.cos(yaw - want_yaw))
+                return (math.hypot(p.x - float(target['x']), p.y - float(target['y'])) < 0.3
+                        and abs(off) < math.radians(20.0))
+
+            end = time.monotonic() + 10.0
+            while time.monotonic() < end:
+                rclpy.spin_once(self.nav, timeout_sec=0.1)
+                if agrees():
+                    self.log.info(f'AMCL agrees: robot at {place}')
+                    return
+            self.log.warn(f'AMCL has not accepted {place} yet (try {attempt + 1}/3)')
+        self.log.warn(f'AMCL never confirmed {place}, going on')
 
     def stop(self):
         self.nav.cancelTask()
