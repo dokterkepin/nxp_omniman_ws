@@ -4,13 +4,14 @@ Building A trip: lab on 4F -> elevator -> ride down -> exit on 1F.
 
   0. The robot stands in the lab at a4f_lab (0, 0); the trip tells AMCL it is
      there, so nobody sets the pose in RViz.
-  1. Nav2 to a4f_elevator (facing the door), sent again until it arrives.
-  2. Wait for the door ahead to open, drive straight into the car.
-  3. Wait for the door behind to close, switch to map A1F with the robot at
-     a1f_elevator (where it stands in the car, in the A1F map).
-  4. Nav2 to a1f_exit, sent again until it arrives. While the car is moving
-     the door is shut and Nav2 keeps failing; once it opens on 1F the path
-     is free and the robot drives out.
+  1. Nav2 to a4f_elevator (inside the car), sent again until it arrives. While
+     the door is shut Nav2 keeps failing and replanning; once it opens the
+     robot drives in.
+  2. Straight away: switch to map A1F with the robot at a1f_elevator (the same
+     spot inside the car, in the A1F map).
+  3. Nav2 to a1f_exit, sent again until it arrives. The car is moving, the
+     door is shut and Nav2 keeps failing; once it opens on 1F the robot
+     drives out.
 
 Needs: Nav2 running on map A4F, and the places a4f_lab and a4f_elevator (A4F),
 a1f_elevator and a1f_exit (A1F) in poses.yaml.
@@ -36,9 +37,6 @@ def main():
         trip.set_pose('a4f_lab')
 
         trip.go('a4f_elevator')
-        trip.wait_door('front', True)
-        trip.drive(float(trip.settings['elevator_drive_m']))
-        trip.wait_door('back', False)
         trip.switch_map(NEXT_MAP, 'a1f_elevator')
         trip.go('a1f_exit')
         trip.log.info('building A trip done')
