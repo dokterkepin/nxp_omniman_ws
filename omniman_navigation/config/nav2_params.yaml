@@ -106,12 +106,12 @@ planner_server:
       downsampling_factor: 1
       max_iterations: 1000000
       max_on_approach_iterations: 1000
-      max_planning_time: 2.0
+      max_planning_time: 10.0
       cost_travel_multiplier: 2.0
       use_final_approach_orientation: false
       terminal_checking_interval: 5000
       smoother:
-        max_iterations: 1000
+        max_iterations: 1000000
         w_smooth: 0.3
         w_data: 0.2
         tolerance: 1.0e-10
@@ -258,7 +258,7 @@ global_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 2.0
-        inflation_radius: 1.0
+        inflation_radius: 0.6
       always_send_full_costmap: true
 
 costmap_filter_info_server:
