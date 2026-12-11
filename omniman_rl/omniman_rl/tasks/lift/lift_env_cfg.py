@@ -48,11 +48,19 @@ FLOOR_Z = -0.09
 BASE_BOTTOM_Z = -0.0775  # bottom of the mobile base body (Base_link mesh), not the wheels
 BASE_FRONT_X = 0.127  # front edge of the mobile base
 TABLE_TOP_Z = BASE_BOTTOM_Z + 0.23  # measured: table top 23 cm above the bottom of the base
-TABLE_SIZE_X = 0.23  # length, away from the robot
-TABLE_SIZE_Y = 0.25  # width, side to side
 TABLE_GAP = 0.01  # table front edge 1 cm in front of the base
+# The real table is 23 x 25 cm. The simulated one is larger so the cube can start anywhere the
+# arm can grasp it: the table can then be moved further from the robot. The arm reaches the
+# cube position with the grasp point out to x = 0.44 m (see CUBE_X below).
+TABLE_SIZE_X = 0.37  # length, away from the robot (x 0.137 to 0.507)
+TABLE_SIZE_Y = 0.40  # width, side to side
 CUBE_SIZE = 0.05  # gripper opens to about 0.058 m between the fingers
 CUBE_REST_Z = TABLE_TOP_Z + CUBE_SIZE / 2
+# Cube start area on the table (base_link frame). Checked with the arm forward kinematics at
+# the cube height: the grasp point reaches all of it within 1 cm, but the gripper has to tilt
+# further the further away the cube is (about 15 deg at x 0.25, 45 deg at 0.42, 55 deg at 0.44).
+CUBE_X = (0.17, 0.44)
+CUBE_Y = (-0.12, 0.12)
 LIFTED_Z = CUBE_REST_Z + 0.025  # cube counts as lifted 2.5 cm above its rest height
 GRASP_OFFSET = 0.02  # finger pads are centred 2 cm beyond ee_link along its z axis
 
@@ -147,8 +155,9 @@ class LiftSceneCfg(InteractiveSceneCfg):
 
     object = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Object",
-        # cube spots x 0.17-0.28: a top-down grasp is reachable there (tilt below ~15 deg)
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.225, 0.0, CUBE_REST_Z)),
+        init_state=RigidObjectCfg.InitialStateCfg(
+            pos=((CUBE_X[0] + CUBE_X[1]) / 2, 0.0, CUBE_REST_Z)
+        ),
         spawn=sim_utils.CuboidCfg(
             size=(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
@@ -180,7 +189,7 @@ class LiftSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class CommandsCfg:
-    # goal point for the cube, in the base_link frame, 5-10 cm above the table
+    # goal point for the cube, in the base_link frame, 5-9 cm above the table
     # (higher forces a strong tilt, the table top is level with the shoulder)
     object_pose = mdp.UniformPoseCommandCfg(
         asset_name="robot",
@@ -188,9 +197,9 @@ class CommandsCfg:
         resampling_time_range=(20.0, 20.0),  # longer than an episode, one goal per episode
         debug_vis=True,
         ranges=mdp.UniformPoseCommandCfg.Ranges(
-            pos_x=(0.17, 0.28),
-            pos_y=(-0.09, 0.09),
-            pos_z=(CUBE_REST_Z + 0.05, CUBE_REST_Z + 0.10),
+            pos_x=(0.17, 0.42),
+            pos_y=(-0.12, 0.12),
+            pos_z=(CUBE_REST_Z + 0.05, CUBE_REST_Z + 0.09),
             roll=(0.0, 0.0),
             pitch=(0.0, 0.0),
             yaw=(0.0, 0.0),
@@ -257,8 +266,8 @@ class EventCfg:
         mode="reset",
         params={
             "pose_range": {
-                "x": (-0.055, 0.055),
-                "y": (-0.09, 0.09),
+                "x": (-(CUBE_X[1] - CUBE_X[0]) / 2, (CUBE_X[1] - CUBE_X[0]) / 2),
+                "y": (CUBE_Y[0], CUBE_Y[1]),
                 "z": (0.0, 0.0),
                 "yaw": (-0.785, 0.785),  # every yaw, the cube repeats every 90 degrees
             },
