@@ -5,4 +5,3 @@ reach_policy:
     base_frame: base_link
     velocity_scale: 1.0          # 1.0 = up to 1 rad/s, lower it for first tests
     joint_state_timeout: 0.2     # s, no commands if /joint_states is older
-    max_start_deviation: 0.6     # rad, refuse to enable if the arm is farther from home

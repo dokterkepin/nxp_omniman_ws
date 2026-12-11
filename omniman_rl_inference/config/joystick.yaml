@@ -6,6 +6,6 @@ target_joystick:
     stop_button: 1      # B: disable the policy
     axis_forward: 1     # left stick up/down    -> target x
     axis_left: 0        # left stick left/right -> target y
-    axis_up: 4          # right stick up/down   -> target z
+    axis_up: 3         # right stick up/down   -> target z
     speed: 0.10         # m/s at full stick
     deadzone: 0.15

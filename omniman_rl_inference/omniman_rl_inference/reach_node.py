@@ -4,9 +4,7 @@
     ~/target (PointStamped) ┴─► policy @ 30 Hz ─► /arm_group_position_controller/commands
 
 Safety:
-  * dry_run (default true): commands go to ~/command_dry_run only, the arm does not move.
   * the node does nothing until ~/enable is called with true.
-  * enable is refused if the arm is far from the home pose the policy was trained around.
   * joint states older than joint_state_timeout stop the output.
   * speed is limited by the policy action (max 1 rad/s), velocity_scale can lower it further.
 """
@@ -34,10 +32,8 @@ class ReachNode(Node):
         self.declare_parameter("joint_states_topic", "/joint_states")
         self.declare_parameter("command_topic", "/arm_group_position_controller/commands")
         self.declare_parameter("base_frame", "base_link")
-        self.declare_parameter("dry_run", True)
         self.declare_parameter("velocity_scale", 1.0)
         self.declare_parameter("joint_state_timeout", 0.2)
-        self.declare_parameter("max_start_deviation", 0.6)
 
         path = self.get_parameter("policy_path").value
         if not path:
@@ -48,9 +44,7 @@ class ReachNode(Node):
             raise RuntimeError("velocity_scale must be in (0, 1]")
         self.controller = ReachController(self.policy, velocity_scale=scale)
         self.base_frame = self.get_parameter("base_frame").value
-        self.dry_run = bool(self.get_parameter("dry_run").value)
         self.timeout = float(self.get_parameter("joint_state_timeout").value)
-        self.max_start_dev = float(self.get_parameter("max_start_deviation").value)
 
         self.q = None
         self.qd = None
@@ -66,17 +60,13 @@ class ReachNode(Node):
         )
         self.create_subscription(PointStamped, "~/target", self._on_target, 10)
         self.create_service(SetBool, "~/enable", self._on_enable)
-        topic = "~/command_dry_run" if self.dry_run else self.get_parameter("command_topic").value
+        topic = self.get_parameter("command_topic").value
         self.command_pub = self.create_publisher(Float64MultiArray, topic, 10)
         self.create_timer(self.policy.control_dt, self._on_timer)
 
-        mode = (
-            "DRY RUN, nothing is sent to the arm"
-            if self.dry_run
-            else f"LIVE, commands go to {topic}"
-        )
         self.get_logger().info(
-            f"policy loaded ({self.policy.obs_dim} inputs), {mode}. Call ~/enable to start."
+            f"policy loaded ({self.policy.obs_dim} inputs), commands go to {topic}. "
+            "Call ~/enable to start."
         )
 
     # -- inputs ---------------------------------------------------------------------------
@@ -114,14 +104,6 @@ class ReachNode(Node):
             return response
         if not self._joints_fresh():
             response.success, response.message = False, "no recent joint_states"
-            return response
-        deviation = float(np.abs(self.q - self.policy.default_q).max())
-        if deviation > self.max_start_dev:
-            response.success = False
-            response.message = (
-                f"arm is {deviation:.2f} rad from the home pose {self.policy.default_q.tolist()}, "
-                f"move it closer (limit {self.max_start_dev} rad) before enabling"
-            )
             return response
         self.controller.reset(self.q)
         self.enabled = True

@@ -129,17 +129,16 @@ controller runs and the policy has nothing to send to:
 ros2 launch omniman_ros2_control nxp_omniman_launch.py
 ```
 
-**d. Move the arm close to the home pose** `[0, -0.6, 0, -1.0, 0, 0]` rad (shoulder yaw, shoulder pitch,
-arm yaw, forearm pitch, wrist pitch, palm yaw), the pose the policy was trained around. Enabling is
-refused if any joint is more than 0.6 rad away.
-
-**e. Dry run first.** The node starts in dry-run mode, it computes commands but does not send them
-to the arm:
+**d. Start the policy**, slowly at first, with the e-stop in reach:
 
 ```bash
-ros2 launch omniman_rl_inference reach_inference.launch.py
-ros2 topic echo /reach_policy/command_dry_run        # in another terminal
+ros2 launch omniman_rl_inference reach_inference.launch.py velocity_scale:=0.3
 ```
+
+It starts from whatever pose the arm is in. The policy was trained around the home pose
+`[0, -0.6, 0, -1.0, 0, 0]` rad, so behaviour far from it is untested.
+
+**e. Enable and send a target:**
 
 ```bash
 ros2 service call /reach_policy/enable std_srvs/srv/SetBool "{data: true}"
@@ -147,18 +146,10 @@ ros2 topic pub --once /reach_policy/target geometry_msgs/msg/PointStamped \
   "{header: {frame_id: base_link}, point: {x: 0.3, y: 0.0, z: 0.25}}"
 ```
 
-Check that the printed joint targets move smoothly toward a sensible pose.
-
-**f. Live, slowly.** Keep the e-stop in reach and start at 30% speed:
-
-```bash
-ros2 launch omniman_rl_inference reach_inference.launch.py dry_run:=false velocity_scale:=0.3
-```
-
-Then enable and send a target as in step e. Stop with `{data: false}`, the arm holds its last target.
+Stop with `{data: false}`, the arm holds its last target.
 
 Safety built into the node:
-- Does nothing until `~/enable` is called, and refuses if the arm is far from home.
+- Does nothing until `~/enable` is called.
 - Any target is accepted, but the policy was trained only for x 0.20 to 0.40, y -0.20 to 0.20,
   z 0.12 to 0.40 m in `base_link`; outside that box its behaviour is untested. A target in another
   frame is converted with TF.

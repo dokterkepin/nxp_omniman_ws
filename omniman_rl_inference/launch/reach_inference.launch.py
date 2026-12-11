@@ -13,11 +13,6 @@ def generate_launch_description():
     share = get_package_share_directory("omniman_rl_inference")
     return LaunchDescription(
         [
-            DeclareLaunchArgument(
-                "dry_run",
-                default_value="true",
-                description="true = do not send commands to the arm",
-            ),
             DeclareLaunchArgument("velocity_scale", default_value="1.0"),
             DeclareLaunchArgument(
                 "policy_path", default_value=os.path.join(share, "models", "reach_policy.npz")
@@ -72,7 +67,6 @@ def generate_launch_description():
                     os.path.join(share, "config", "reach.yaml"),
                     {
                         "policy_path": LaunchConfiguration("policy_path"),
-                        "dry_run": LaunchConfiguration("dry_run"),
                         "velocity_scale": LaunchConfiguration("velocity_scale"),
                     },
                 ],
