@@ -1,9 +1,16 @@
 """Lift task for the Omniman arm: grasp a cube from the table and carry it to a goal point.
 
-The arm starts above the table with the gripper open and pointing down. A 3 cm cube is placed
-at a random spot on the table, and a random goal point is given above the table. The policy
-controls the 6 arm joints (speed limited to 1 rad/s) and an open/close gripper command.
-The cube is not released at the goal yet.
+Matches the real setup: a 5 cm cube on a 25 x 23 cm table whose top is 23 cm above the bottom
+of the mobile base, right in front of the robot. The arm starts above the table with the
+gripper open. The cube is placed at a random spot and yaw, and a random goal point is given
+5 to 10 cm above the table. The policy controls the 6 arm joints (speed limited to 1 rad/s)
+and an open/close gripper command. The cube is not released at the goal yet.
+
+The 5 cm cube only just fits in the 5.8 cm gripper, so the policy sees the cube yaw (from the
+ArUco marker on the real robot) and is rewarded for turning the gripper to match it.
+
+Domain randomization: cube mass and friction, finger friction, arm motor gains, start pose,
+and noise on every observation.
 
 All positions are in the base_link frame. base_link is 0.09 m above the floor.
 """
@@ -38,19 +45,26 @@ from omniman_rl import mdp as omni_mdp
 from omniman_rl.assets import OMNIARM_ARM_JOINTS, OMNIARM_CFG, OMNIARM_FINGER_JOINTS
 
 FLOOR_Z = -0.09
-TABLE_TOP_Z = 0.0  # table top at base_link height
-CUBE_SIZE = 0.03  # gripper opens to about 0.058 m between the fingers
+BASE_BOTTOM_Z = -0.0775  # bottom of the mobile base body (Base_link mesh), not the wheels
+BASE_FRONT_X = 0.127  # front edge of the mobile base
+TABLE_TOP_Z = BASE_BOTTOM_Z + 0.23  # measured: table top 23 cm above the bottom of the base
+TABLE_SIZE_X = 0.23  # length, away from the robot
+TABLE_SIZE_Y = 0.25  # width, side to side
+TABLE_GAP = 0.01  # table front edge 1 cm in front of the base
+CUBE_SIZE = 0.05  # gripper opens to about 0.058 m between the fingers
 CUBE_REST_Z = TABLE_TOP_Z + CUBE_SIZE / 2
 LIFTED_Z = CUBE_REST_Z + 0.025  # cube counts as lifted 2.5 cm above its rest height
 GRASP_OFFSET = 0.02  # finger pads are centred 2 cm beyond ee_link along its z axis
 
-# gripper above the table pointing down, fingers open (solved with the arm forward kinematics)
+# gripper about 10 cm above the cube, tilted ~55 deg down, fingers open. Solved with the arm
+# forward kinematics: the table top is level with the shoulder, so the arm cannot point straight
+# down this high, and with the +-0.15 rad start noise the fingers never start in the cube.
 LIFT_HOME_JOINT_POS = {
     "shoulder_yaw_joint": 0.0,
-    "upper_shoulder_pitch_joint": -0.62,
+    "upper_shoulder_pitch_joint": 0.20,
     "arm_yaw_joint": 0.0,
-    "forearm_pitch_joint": -1.48,
-    "wrist_pitch_joint": 1.07,
+    "forearm_pitch_joint": -0.90,
+    "wrist_pitch_joint": 1.50,
     "palm_yaw_joint": 0.0,
     "left_finger_prismatic_joint": 0.019,
     "right_finger_prismatic_joint": -0.019,
@@ -118,12 +132,14 @@ class LiftSceneCfg(InteractiveSceneCfg):
         },
     )
 
-    # low table in front of the mobile base (base front edge is at x = 0.127)
+    # the real table, right in front of the mobile base
     table = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Table",
-        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.35, 0.0, (TABLE_TOP_Z + FLOOR_Z) / 2)),
+        init_state=AssetBaseCfg.InitialStateCfg(
+            pos=(BASE_FRONT_X + TABLE_GAP + TABLE_SIZE_X / 2, 0.0, (TABLE_TOP_Z + FLOOR_Z) / 2)
+        ),
         spawn=sim_utils.CuboidCfg(
-            size=(0.40, 0.60, TABLE_TOP_Z - FLOOR_Z),
+            size=(TABLE_SIZE_X, TABLE_SIZE_Y, TABLE_TOP_Z - FLOOR_Z),
             collision_props=sim_utils.UsdPhysicsCollisionCfg(),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.35, 0.25, 0.2)),
         ),
@@ -131,12 +147,13 @@ class LiftSceneCfg(InteractiveSceneCfg):
 
     object = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Object",
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.25, 0.0, CUBE_REST_Z)),
+        # cube spots x 0.17-0.28: a top-down grasp is reachable there (tilt below ~15 deg)
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.225, 0.0, CUBE_REST_Z)),
         spawn=sim_utils.CuboidCfg(
             size=(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
             collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-            mass_props=sim_utils.MassCfg(mass=0.05),
+            mass_props=sim_utils.MassCfg(mass=0.08),
             physics_material=sim_utils.RigidBodyMaterialCfg(
                 static_friction=1.0, dynamic_friction=1.0
             ),
@@ -163,16 +180,17 @@ class LiftSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class CommandsCfg:
-    # goal point for the cube, in the base_link frame, above the table
+    # goal point for the cube, in the base_link frame, 5-10 cm above the table
+    # (higher forces a strong tilt, the table top is level with the shoulder)
     object_pose = mdp.UniformPoseCommandCfg(
         asset_name="robot",
         body_name="ee_link",
-        resampling_time_range=(10.0, 10.0),  # longer than an episode, one goal per episode
+        resampling_time_range=(20.0, 20.0),  # longer than an episode, one goal per episode
         debug_vis=True,
         ranges=mdp.UniformPoseCommandCfg.Ranges(
-            pos_x=(0.18, 0.32),
-            pos_y=(-0.15, 0.15),
-            pos_z=(0.08, 0.22),
+            pos_x=(0.17, 0.28),
+            pos_y=(-0.09, 0.09),
+            pos_z=(CUBE_REST_Z + 0.05, CUBE_REST_Z + 0.10),
             roll=(0.0, 0.0),
             pitch=(0.0, 0.0),
             yaw=(0.0, 0.0),
@@ -199,7 +217,15 @@ class ObservationsCfg:
     class PolicyCfg(ObsGroup):
         joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
         joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
-        object_position = ObsTerm(func=omni_mdp.object_position_in_robot_root_frame)
+        # ArUco noise on the real robot: a few millimetres and a few degrees
+        object_position = ObsTerm(
+            func=omni_mdp.object_position_in_robot_root_frame,
+            noise=Unoise(n_min=-0.005, n_max=0.005),
+        )
+        object_yaw = ObsTerm(
+            func=omni_mdp.object_yaw_mod90_in_robot_root_frame,
+            noise=Unoise(n_min=-0.05, n_max=0.05),
+        )
         target_object_position = ObsTerm(
             func=mdp.generated_commands, params={"command_name": "object_pose"}
         )
@@ -221,7 +247,7 @@ class EventCfg:
         mode="reset",
         params={
             "asset_cfg": SceneEntityCfg("robot", joint_names=OMNIARM_ARM_JOINTS),
-            "position_range": (-0.1, 0.1),
+            "position_range": (-0.15, 0.15),
             "velocity_range": (0.0, 0.0),
         },
     )
@@ -231,13 +257,61 @@ class EventCfg:
         mode="reset",
         params={
             "pose_range": {
-                "x": (-0.05, 0.05),
-                "y": (-0.12, 0.12),
+                "x": (-0.055, 0.055),
+                "y": (-0.09, 0.09),
                 "z": (0.0, 0.0),
-                "yaw": (-0.8, 0.8),
+                "yaw": (-0.785, 0.785),  # every yaw, the cube repeats every 90 degrees
             },
             "velocity_range": {},
             "asset_cfg": SceneEntityCfg("object"),
+        },
+    )
+
+    # domain randomization, sampled once per environment at startup
+    cube_friction = EventTerm(
+        func=mdp.randomize_rigid_body_material,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("object"),
+            "static_friction_range": (0.4, 1.0),
+            "dynamic_friction_range": (0.4, 1.0),
+            "restitution_range": (0.0, 0.0),
+            "num_buckets": 64,
+        },
+    )
+
+    finger_friction = EventTerm(
+        func=mdp.randomize_rigid_body_material,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg(
+                "robot", body_names=["left_finger_link", "right_finger_link"]
+            ),
+            "static_friction_range": (0.6, 1.2),
+            "dynamic_friction_range": (0.6, 1.2),
+            "restitution_range": (0.0, 0.0),
+            "num_buckets": 64,
+        },
+    )
+
+    cube_mass = EventTerm(
+        func=mdp.randomize_rigid_body_mass,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("object"),
+            "mass_distribution_params": (0.03, 0.15),
+            "operation": "abs",
+        },
+    )
+
+    arm_gains = EventTerm(
+        func=mdp.randomize_actuator_gains,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("robot", joint_names=OMNIARM_ARM_JOINTS),
+            "stiffness_distribution_params": (0.8, 1.2),
+            "damping_distribution_params": (0.8, 1.2),
+            "operation": "scale",
         },
     )
 
@@ -246,6 +320,13 @@ class EventCfg:
 class RewardsCfg:
     reaching_object = RewTerm(
         func=omni_mdp.object_ee_distance, params={"std": 0.1, "offset": GRASP_OFFSET}, weight=1.0
+    )
+
+    # turn the gripper so the fingers close across two faces of the cube
+    gripper_alignment = RewTerm(
+        func=omni_mdp.gripper_object_yaw_alignment,
+        params={"std": 0.08, "offset": GRASP_OFFSET},
+        weight=2.0,
     )
 
     lifting_object = RewTerm(
@@ -313,7 +394,7 @@ class OmniarmLiftEnvCfg(ManagerBasedRLEnvCfg):
 
     def __post_init__(self):
         self.decimation = 4  # 30 Hz control, same as reach
-        self.episode_length_s = 8.0
+        self.episode_length_s = 10.0
         self.sim.dt = 1 / 120
         self.sim.render_interval = self.decimation
         self.sim.physics = LiftPhysicsCfg()

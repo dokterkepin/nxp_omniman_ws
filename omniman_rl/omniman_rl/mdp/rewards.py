@@ -69,3 +69,31 @@ def object_goal_distance(
     distance = torch.norm(goal_w - obj.data.root_pos_w.torch, dim=1)
     lifted = _object_height(env, object_cfg) > minimal_height
     return lifted.float() * (1.0 - torch.tanh(distance / std))
+
+
+def gripper_object_yaw_alignment(
+    env: ManagerBasedRLEnv,
+    std: float,
+    offset: float = 0.0,
+    ee_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=["ee_link"]),
+    object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
+) -> torch.Tensor:
+    """1 when the fingers close across two faces of the cube, weighted by closeness to it.
+
+    The fingers close along the y axis of ee_link (the finger joint axis). The cube is the same
+    every 90 degrees, so the error is measured modulo 90 degrees with cos(4 * angle).
+    A 5 cm cube only fits between the 5.8 cm fingers within about 9 degrees of alignment.
+    """
+    robot = env.scene[ee_cfg.name]
+    obj = env.scene[object_cfg.name]
+    quat = robot.data.body_quat_w.torch[:, ee_cfg.body_ids[0]]
+    axis = torch.zeros_like(robot.data.body_pos_w.torch[:, ee_cfg.body_ids[0]])
+    axis[:, 1] = 1.0
+    closing = quat_apply(quat, axis)
+    gripper_yaw = torch.atan2(closing[:, 1], closing[:, 0])
+    x, y, z, w = obj.data.root_quat_w.torch.unbind(-1)
+    cube_yaw = torch.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+    aligned = 0.5 * (1.0 + torch.cos(4.0 * (gripper_yaw - cube_yaw)))
+    ee_pos = grasp_point_w(robot, ee_cfg.body_ids[0], offset)
+    near = 1.0 - torch.tanh(torch.norm(obj.data.root_pos_w.torch - ee_pos, dim=1) / std)
+    return aligned * near
