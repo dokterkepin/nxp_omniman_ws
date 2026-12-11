@@ -7,7 +7,6 @@ Safety:
   * dry_run (default true): commands go to ~/command_dry_run only, the arm does not move.
   * the node does nothing until ~/enable is called with true.
   * enable is refused if the arm is far from the home pose the policy was trained around.
-  * targets outside the trained range are rejected.
   * joint states older than joint_state_timeout stop the output.
   * speed is limited by the policy action (max 1 rad/s), velocity_scale can lower it further.
 """
@@ -105,12 +104,6 @@ class ReachNode(Node):
             self.get_logger().warn(f"cannot transform target to {self.base_frame}: {exc}")
             return
         target = np.array([msg.point.x, msg.point.y, msg.point.z])
-        if not self.controller.target_in_range(target):
-            self.get_logger().warn(
-                f"target {np.round(target, 3).tolist()} is outside the trained range "
-                f"{self.policy.target_min.tolist()} .. {self.policy.target_max.tolist()}, ignored"
-            )
-            return
         self.target_b = target
         self.get_logger().info(f"new target {np.round(target, 3).tolist()} in {self.base_frame}")
 

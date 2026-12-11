@@ -63,12 +63,6 @@ class ReachController:
         self.target_q = np.asarray(q, dtype=float).copy()
         self.last_action = np.zeros_like(self.target_q)
 
-    def target_in_range(self, target_b: np.ndarray) -> bool:
-        return bool(
-            np.all(target_b >= self.policy.target_min)
-            and np.all(target_b <= self.policy.target_max)
-        )
-
     def observation(self, q: np.ndarray, qd: np.ndarray, target_b: np.ndarray) -> np.ndarray:
         return np.concatenate(
             [

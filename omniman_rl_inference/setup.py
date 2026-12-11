@@ -25,6 +25,7 @@ setup(
         "console_scripts": [
             "reach_node = omniman_rl_inference.reach_node:main",
             "aruco_target_node = omniman_rl_inference.aruco_target_node:main",
+            "target_joystick_node = omniman_rl_inference.target_joystick_node:main",
         ],
     },
 )

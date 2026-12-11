@@ -159,8 +159,9 @@ Then enable and send a target as in step e. Stop with `{data: false}`, the arm h
 
 Safety built into the node:
 - Does nothing until `~/enable` is called, and refuses if the arm is far from home.
-- Targets outside the trained box are ignored: x 0.20 to 0.40, y -0.20 to 0.20, z 0.12 to 0.40 m
-  in `base_link`. A target in another frame is converted with TF.
+- Any target is accepted, but the policy was trained only for x 0.20 to 0.40, y -0.20 to 0.20,
+  z 0.12 to 0.40 m in `base_link`; outside that box its behaviour is untested. A target in another
+  frame is converted with TF.
 - Stops sending if `/joint_states` is older than 0.2 s.
 - Joint speed is at most 1 rad/s times `velocity_scale`, and joint limits are enforced.
 

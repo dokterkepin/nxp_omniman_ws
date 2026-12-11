@@ -1,0 +1,11 @@
+# USB joystick layout (same axes as omniman_ros2_control/config/joystick.yaml).
+# For the Bluetooth pad, check the numbers with: ros2 topic echo /joy
+target_joystick:
+  ros__parameters:
+    send_button: 0      # A: send the target and enable the policy
+    stop_button: 1      # B: disable the policy
+    axis_forward: 1     # left stick up/down    -> target x
+    axis_left: 0        # left stick left/right -> target y
+    axis_up: 4          # right stick up/down   -> target z
+    speed: 0.10         # m/s at full stick
+    deadzone: 0.15
