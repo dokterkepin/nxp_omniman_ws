@@ -104,9 +104,6 @@ Training runs headless by default. Three ways to see it, from the least to the m
    uv run --extra importers isaaclab train --rl_library rsl_rl --task Omniarm-Lift-v0 \
      --num_envs 256 --viz newton
    ```
-
-   The task and the checkpoints are the same as without it. Close the window or press Ctrl+C to stop.
-
 You cannot change the task of a run that is already training: stop it and start again. If the
 network input and output sizes stay the same, `--resume` continues from the last checkpoint instead
 of starting from zero.
@@ -206,15 +203,3 @@ omniman_rl_inference/              robot side, ROS 2 package
 ```
 
 `omniman_rl/usd_cache/` and `*.egg-info` are generated.
-
-## 7. Notes
-
-- **Temp folder:** if training fails with `PermissionError` in `/tmp/https`, another user owns that
-  folder. Use `export TMPDIR=$HOME/tmp` (add to `~/.bashrc`, run `mkdir -p ~/tmp`).
-- **Motor gains:** Robstride joints use the real `effort_kp 500` / `effort_kd 5`. The Dynamixel
-  wrist gains (19 / 1) are an estimate, tune them on the real arm.
-- **Speed limit:** the simulator ignores the URDF velocity limit, so the action enforces 1 rad/s.
-- **After editing the URDF:** delete `omniman_rl/usd_cache/`, it caches the converted robot.
-- **Scope:** only position is rewarded, no orientation. The gripper stays closed.
-- **New task:** copy `omniman_rl/omniman_rl/tasks/reach/`, change the config and register a new id in
-  its `__init__.py`.

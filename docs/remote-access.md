@@ -20,7 +20,7 @@ Wi-Fi (eduroam + hotspot), OpenVPN from outside, and sharing a mouse with Barrie
 |---|---|---|---|
 | Robot hotspot | 10.42.0.87 | 10.42.0.1 | - |
 | eduroam | 172.19.27.2 | 172.19.27.36 | 172.19.40.84 |
-| Lab router | 192.168.50.28 | 192.168.50.151 | 192.168.50.81 |
+| Lab router | 192.168.50.28 | 192.168.50.153 | 192.168.50.83 |
 
 eduroam and lab addresses come from DHCP, so they can change. Check with `ip -br addr`.
 

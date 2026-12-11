@@ -302,7 +302,8 @@
     </link>
 
     <!-- ==================== Wheels ====================
-         Copied unchanged from omniman.urdf, except that the wheel joints are fixed. -->
+         Copied from omniman.urdf, except that the wheel joints are fixed and the collision
+         geometry is removed (44 extra collision meshes per robot slow training by about 25%). -->
 
     <joint name="Front_left_couple_fixed_joint" type="fixed">
         <parent link="base_link" />
@@ -317,11 +318,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_couple_link.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.079152" />
             <origin xyz="0.000000 0.010425 0.000000" rpy="0 0 0" />
@@ -336,11 +332,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_plate_link.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.330894" />
             <origin xyz="0.000000 0.025959 0.000000" rpy="0 0 0" />
@@ -362,11 +353,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_roller_link1.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -388,11 +374,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_roller_link2.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -414,11 +395,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_roller_link3.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -440,11 +416,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_roller_link4.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -466,11 +437,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_roller_link5.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -492,11 +458,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_roller_link6.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -518,11 +479,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_roller_link7.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -544,11 +500,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_roller_link8.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -570,11 +521,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_left_wheel/Front_left_roller_link9.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -602,11 +548,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_couple_link.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.079152" />
             <origin xyz="0.000000 0.010425 0.000000" rpy="0 0 0" />
@@ -621,11 +562,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_plate_link.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.330915" />
             <origin xyz="-0.000002 0.025958 -0.000002" rpy="0 0 0" />
@@ -647,11 +583,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_roller_link1.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -673,11 +604,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_roller_link2.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -699,11 +625,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_roller_link3.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -725,11 +646,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_roller_link4.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -751,11 +667,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_roller_link5.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -777,11 +688,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_roller_link6.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -803,11 +709,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_roller_link7.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -829,11 +730,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_roller_link8.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -855,11 +751,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_left_wheel/Rear_left_roller_link9.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -887,11 +778,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_couple_link.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.079152" />
             <origin xyz="0.000000 -0.010425 0.000000" rpy="0 0 0" />
@@ -906,11 +792,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_plate_link.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.330915" />
             <origin xyz="-0.000002 -0.025922 -0.000002" rpy="0 0 0" />
@@ -932,11 +813,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_roller_link1.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -958,11 +834,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_roller_link2.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -984,11 +855,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_roller_link3.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1010,11 +876,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_roller_link4.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1036,11 +897,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_roller_link5.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1062,11 +918,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_roller_link6.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1088,11 +939,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_roller_link7.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1114,11 +960,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_roller_link8.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1140,11 +981,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Front_right_wheel/Front_right_roller_link9.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1172,11 +1008,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_couple_link.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.079152" />
             <origin xyz="0.000000 -0.010425 0.000000" rpy="0 0 0" />
@@ -1191,11 +1022,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_plate_link.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.330894" />
             <origin xyz="0.000000 -0.025921 0.000000" rpy="0 0 0" />
@@ -1217,11 +1043,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_roller_link1.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1243,11 +1064,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_roller_link2.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1269,11 +1085,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_roller_link3.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1295,11 +1106,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_roller_link4.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1321,11 +1127,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_roller_link5.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1347,11 +1148,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_roller_link6.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1373,11 +1169,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_roller_link7.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1399,11 +1190,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_roller_link8.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
@@ -1425,11 +1211,6 @@
             </geometry>
             <material name="grey" />
         </visual>
-        <collision>
-            <geometry>
-                <mesh filename="package://omniman_description/meshes/visual/Rear_right_wheel/Rear_right_roller_link9.STL" />
-            </geometry>
-        </collision>
         <inertial>
             <mass value="0.009948" />
             <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
