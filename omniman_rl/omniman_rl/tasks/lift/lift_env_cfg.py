@@ -48,6 +48,7 @@ FLOOR_Z = -0.09
 BASE_BOTTOM_Z = -0.0775  # bottom of the mobile base body (Base_link mesh), not the wheels
 BASE_FRONT_X = 0.127  # front edge of the mobile base
 TABLE_TOP_Z = BASE_BOTTOM_Z + 0.23  # measured: table top 23 cm above the bottom of the base
+TABLE_HEIGHT_RANDOM = 0.01  # table top height varies by +-1 cm between episodes
 TABLE_GAP = 0.01  # table front edge 1 cm in front of the base
 # The real table is 23 x 25 cm. The simulated one is larger so the cube can start anywhere the
 # arm can grasp it: the table can then be moved further from the robot. The arm reaches the
@@ -140,14 +141,17 @@ class LiftSceneCfg(InteractiveSceneCfg):
         },
     )
 
-    # the real table, right in front of the mobile base
-    table = AssetBaseCfg(
+    # the real table, right in front of the mobile base. A kinematic body (it never falls or
+    # gets pushed) so its height and tilt can be randomized at every reset.
+    table = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Table",
-        init_state=AssetBaseCfg.InitialStateCfg(
+        init_state=RigidObjectCfg.InitialStateCfg(
             pos=(BASE_FRONT_X + TABLE_GAP + TABLE_SIZE_X / 2, 0.0, (TABLE_TOP_Z + FLOOR_Z) / 2)
         ),
         spawn=sim_utils.CuboidCfg(
             size=(TABLE_SIZE_X, TABLE_SIZE_Y, TABLE_TOP_Z - FLOOR_Z),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+            mass_props=sim_utils.MassCfg(mass=50.0),
             collision_props=sim_utils.UsdPhysicsCollisionCfg(),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.35, 0.25, 0.2)),
         ),
@@ -251,6 +255,21 @@ class ObservationsCfg:
 class EventCfg:
     reset_all = EventTerm(func=mdp.reset_scene_to_default, mode="reset")
 
+    # table height +-1 cm (measurement error, uneven floor) and a slight tilt
+    reset_table = EventTerm(
+        func=mdp.reset_root_state_uniform,
+        mode="reset",
+        params={
+            "pose_range": {
+                "z": (-TABLE_HEIGHT_RANDOM, TABLE_HEIGHT_RANDOM),
+                "roll": (-0.02, 0.02),
+                "pitch": (-0.02, 0.02),
+            },
+            "velocity_range": {},
+            "asset_cfg": SceneEntityCfg("table"),
+        },
+    )
+
     reset_arm = EventTerm(
         func=mdp.reset_joints_by_offset,
         mode="reset",
@@ -268,7 +287,8 @@ class EventCfg:
             "pose_range": {
                 "x": (-(CUBE_X[1] - CUBE_X[0]) / 2, (CUBE_X[1] - CUBE_X[0]) / 2),
                 "y": (CUBE_Y[0], CUBE_Y[1]),
-                "z": (0.0, 0.0),
+                # dropped from just above the highest possible table top
+                "z": (TABLE_HEIGHT_RANDOM + 0.003, TABLE_HEIGHT_RANDOM + 0.003),
                 "yaw": (-0.785, 0.785),  # every yaw, the cube repeats every 90 degrees
             },
             "velocity_range": {},
