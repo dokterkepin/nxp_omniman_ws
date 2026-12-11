@@ -82,6 +82,35 @@ CUDA_VISIBLE_DEVICES=1 uv run --extra importers isaaclab train \
 - Checkpoints: `~/IsaacLab/logs/rsl_rl/reach_omniarm/<date_time>/model_<N>.pt`
 - Good result: `success_rate` near 1.0, `position_error` near 0.03 m.
 
+### Watch training live
+
+Training runs headless by default. Three ways to see it, from the least to the most intrusive:
+
+1. **Curves (always on).** Rewards and success are written to the run folder. In another terminal:
+
+   ```bash
+   cd ~/IsaacLab
+   .venv/bin/tensorboard --logdir logs/rsl_rl/lift_omniarm     # open http://localhost:6006
+   ```
+
+2. **Look at the policy so far.** A checkpoint is saved every 50 iterations. Open the newest one
+   with `play` (section 4) in a second terminal while training goes on, and repeat it later to see
+   the progress. It needs about 1 GB of GPU memory, so it fits next to the training.
+
+3. **Open the viewer inside the training.** Add `--viz newton` to the `train` command, on the PC with
+   the monitor. Every step is drawn, so training is slower, use fewer environments:
+
+   ```bash
+   uv run --extra importers isaaclab train --rl_library rsl_rl --task Omniarm-Lift-v0 \
+     --num_envs 256 --viz newton
+   ```
+
+   The task and the checkpoints are the same as without it. Close the window or press Ctrl+C to stop.
+
+You cannot change the task of a run that is already training: stop it and start again. If the
+network input and output sizes stay the same, `--resume` continues from the last checkpoint instead
+of starting from zero.
+
 ## 4. Play in the simulator
 
 ```bash
