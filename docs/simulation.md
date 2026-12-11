@@ -45,3 +45,155 @@ Isaac Sim OmniGraph: ROS2 Subscribe Joint State ──────────�
 - The sim lags the real arm by about one physics step plus network delay (a few ms), so it looks
   1:1. It is a *follower*, not a synchronized twin: if physics blocks a joint (collision, weak
   drive gains), the sim pose will differ and nothing corrects it back.
+
+# Train the arm with Isaac Lab and run it on the real robot
+
+Example: **reach**. The arm learns in simulation to move `ee_link` to a random target position, and
+then the same policy drives the real arm. Isaac Lab with the Newton physics engine is used, **Isaac
+Sim is not needed**. Robot model: `omniman_description/urdf/omniarm.urdf` (arm on a fixed base).
+
+## 1. Install Isaac Lab
+
+Follow the uv method: https://isaac-sim.github.io/IsaacLab/main/source/isaaclab/installation.html#installation-method-uv
+
+Assumes Isaac Lab is in `~/IsaacLab`.
+
+## 2. Connect our task (once)
+
+```bash
+cd ~/IsaacLab
+uv run --extra importers python -c "print('ok')"    # installs the URDF importer
+uv pip install -e ~/workspaces/nxp_omniman_ws/src/omniman_rl
+```
+
+The second line links `omniman_rl` into `~/IsaacLab/.venv` (nothing is copied). Run it again if the
+task `Omniarm-Reach-v0` is ever not found, for example after `uv sync`.
+
+## 3. Train
+
+```bash
+cd ~/IsaacLab
+CUDA_VISIBLE_DEVICES=1 uv run --extra importers isaaclab train \
+  --rl_library rsl_rl --task Omniarm-Reach-v0 physics=newton_mjwarp
+```
+
+- `CUDA_VISIBLE_DEVICES=1` selects the second GPU, omit it for the first.
+- Takes about 4 minutes. Add `--num_envs 64 --max_iterations 100` for a quick test.
+- Checkpoints: `~/IsaacLab/logs/rsl_rl/reach_omniarm/<date_time>/model_<N>.pt`
+- Good result: `success_rate` near 1.0, `position_error` near 0.03 m.
+
+## 4. Play in the simulator
+
+```bash
+cd ~/IsaacLab
+uv run --extra importers isaaclab play --rl_library rsl_rl --task Omniarm-Reach-v0 \
+  --checkpoint ~/IsaacLab/logs/rsl_rl/reach_omniarm/<date_time>/model_999.pt \
+  --viz newton --num_envs 16 physics=newton_mjwarp
+```
+
+Opens a window with 16 arms. Run it on the PC with the monitor, not over SSH. The small frame is the
+target, there is no object. Without `--checkpoint`, `play` loads the newest run folder, which can be
+an unfinished run with an untrained policy.
+
+## 5. Run on the real arm (inference)
+
+The package `omniman_rl_inference` runs the trained policy as a ROS 2 node. It reads `/joint_states`
+and a target point, and sends joint position targets to `arm_group_position_controller` at 30 Hz.
+The policy runs in plain numpy, no PyTorch or Isaac Lab is needed on the robot PC.
+
+**a. Export the policy (training PC).** This converts the checkpoint to a small file and stores the
+joint limits, home pose and target range with it:
+
+```bash
+cd ~/IsaacLab
+uv run --extra importers python -I ~/workspaces/nxp_omniman_ws/src/omniman_rl/scripts/export_reach_policy.py \
+  ~/IsaacLab/logs/rsl_rl/reach_omniarm/<date_time>/model_999.pt
+```
+
+It writes `omniman_rl_inference/models/reach_policy.npz`. Commit and push it, then `git pull` on the
+robot PC.
+
+**b. Build (robot PC).**
+
+```bash
+cd ~/workspaces/nxp_omniman_ws
+colcon build --packages-select omniman_rl_inference
+source install/setup.bash
+```
+
+**c. Start the robot with the position controller.** The policy needs `arm_group_position_controller`.
+It starts by default (`use_trajectory:=false`), with `use_trajectory:=true` only the trajectory
+controller runs and the policy has nothing to send to:
+
+```bash
+ros2 launch omniman_ros2_control nxp_omniman_launch.py
+```
+
+**d. Move the arm close to the home pose** `[0, -0.6, 0, -1.0, 0, 0]` rad (shoulder yaw, shoulder pitch,
+arm yaw, forearm pitch, wrist pitch, palm yaw), the pose the policy was trained around. Enabling is
+refused if any joint is more than 0.6 rad away.
+
+**e. Dry run first.** The node starts in dry-run mode, it computes commands but does not send them
+to the arm:
+
+```bash
+ros2 launch omniman_rl_inference reach_inference.launch.py
+ros2 topic echo /reach_policy/command_dry_run        # in another terminal
+```
+
+```bash
+ros2 service call /reach_policy/enable std_srvs/srv/SetBool "{data: true}"
+ros2 topic pub --once /reach_policy/target geometry_msgs/msg/PointStamped \
+  "{header: {frame_id: base_link}, point: {x: 0.3, y: 0.0, z: 0.25}}"
+```
+
+Check that the printed joint targets move smoothly toward a sensible pose.
+
+**f. Live, slowly.** Keep the e-stop in reach and start at 30% speed:
+
+```bash
+ros2 launch omniman_rl_inference reach_inference.launch.py dry_run:=false velocity_scale:=0.3
+```
+
+Then enable and send a target as in step e. Stop with `{data: false}`, the arm holds its last target.
+
+Safety built into the node:
+- Does nothing until `~/enable` is called, and refuses if the arm is far from home.
+- Targets outside the trained box are ignored: x 0.20 to 0.40, y -0.20 to 0.20, z 0.12 to 0.40 m
+  in `base_link`. A target in another frame is converted with TF.
+- Stops sending if `/joint_states` is older than 0.2 s.
+- Joint speed is at most 1 rad/s times `velocity_scale`, and joint limits are enforced.
+
+The numpy controller was checked against the training task in the simulator: observations and joint
+targets match to 1e-6, and all 1409 targets in the test were reached.
+
+## 6. Files
+
+```
+omniman_rl/                        training side, created for this project, not part of Isaac Lab
+├── pyproject.toml                 registers the task with Isaac Lab
+├── scripts/export_reach_policy.py checkpoint -> reach_policy.npz
+└── omniman_rl/
+    ├── assets/omniarm.py          robot: URDF path, home pose, motor gains
+    ├── mdp/actions.py             speed limited joint action (1 rad/s)
+    └── tasks/reach/               task: targets, rewards, PPO settings
+omniman_rl_inference/              robot side, ROS 2 package
+├── omniman_rl_inference/policy.py   policy and controller logic (numpy)
+├── omniman_rl_inference/reach_node.py   ROS 2 node
+├── launch/, config/               launch file and parameters
+└── models/reach_policy.npz        exported policy
+```
+
+`omniman_rl/usd_cache/` and `*.egg-info` are generated.
+
+## 7. Notes
+
+- **Temp folder:** if training fails with `PermissionError` in `/tmp/https`, another user owns that
+  folder. Use `export TMPDIR=$HOME/tmp` (add to `~/.bashrc`, run `mkdir -p ~/tmp`).
+- **Motor gains:** Robstride joints use the real `effort_kp 500` / `effort_kd 5`. The Dynamixel
+  wrist gains (19 / 1) are an estimate, tune them on the real arm.
+- **Speed limit:** the simulator ignores the URDF velocity limit, so the action enforces 1 rad/s.
+- **After editing the URDF:** delete `omniman_rl/usd_cache/`, it caches the converted robot.
+- **Scope:** only position is rewarded, no orientation. The gripper stays closed.
+- **New task:** copy `omniman_rl/omniman_rl/tasks/reach/`, change the config and register a new id in
+  its `__init__.py`.
