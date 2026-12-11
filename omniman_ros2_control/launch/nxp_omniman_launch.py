@@ -42,23 +42,9 @@ def generate_launch_description():
         description="Use Isaac Sim mock hardware instead of real motors",
     )
 
-    use_joy_arg = DeclareLaunchArgument(
-        "use_joy",
-        default_value="false",
-        description="Start joy + teleop_twist_joy. Set false when driving "
-                    "autonomously to avoid competing /cmd_vel publishers.",
-    )
-
-    use_keyboard_arg = DeclareLaunchArgument(
-        "use_keyboard",
-        default_value="false",
-        description="Start keyboard_teleop. Set false when driving "
-                    "autonomously to avoid competing /cmd_vel publishers.",
-    )
-
     use_trajectory_arg = DeclareLaunchArgument(
         "use_trajectory",
-        default_value="true",
+        default_value="false",
         description="false -> JointGroupPositionController (for MoveIt Servo). "
                     "true  -> JointTrajectoryController (for planned motion / "
                     "PoseTracking trajectory mode).",
@@ -79,18 +65,11 @@ def generate_launch_description():
 
     sim_time = {"use_sim_time": LaunchConfiguration("use_sim")}
 
-    joystick_config = PathJoinSubstitution(
-        [pkg_path, "config", "joystick.yaml"]
-    )
-
     control_node = Node(
         package="controller_manager",
         executable="ros2_control_node",
         parameters=[robot_description, robot_controllers, sim_time],
         output="both",
-        remappings=[
-            ("/mecanum_drive_controller/reference", "/cmd_vel_stamped"),
-        ],
     )
 
     robot_state_publisher_node = Node(
@@ -104,12 +83,6 @@ def generate_launch_description():
         package="controller_manager",
         executable="spawner",
         arguments=["joint_state_broadcaster"],
-    )
-
-    mecanum_drive_controller_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["mecanum_drive_controller"],
     )
 
     arm_controller_spawner = Node(
@@ -133,13 +106,6 @@ def generate_launch_description():
     )
 
     # All other controllers wait on joint_state_broadcaster, then spawn in parallel.
-    delay_mecanum_controller = RegisterEventHandler(
-        event_handler=OnProcessExit(
-            target_action=joint_state_broadcaster_spawner,
-            on_exit=[mecanum_drive_controller_spawner],
-        )
-    )
-
     delay_arm_controller = RegisterEventHandler(
         event_handler=OnProcessExit(
             target_action=joint_state_broadcaster_spawner,
@@ -164,49 +130,6 @@ def generate_launch_description():
         )
     )
 
-    joy_node = Node(
-        package="joy_linux",
-        executable="joy_linux_node",
-        name="joy_node",
-        output="screen",
-        parameters=[joystick_config],
-        condition=IfCondition(LaunchConfiguration("use_joy")),
-    )
-
-    teleop_joy_node = Node(
-        package="teleop_twist_joy",
-        executable="teleop_node",
-        parameters=[joystick_config],
-        # No cmd_vel remap: the joystick publishes plain Twist onto /cmd_vel, and
-        # twist_relay below converts it to /cmd_vel_stamped for the controller.
-        # Keeping /cmd_vel as the joystick's output means anything recording base
-        # motion (physical_ai_server) still sees it. Matches omniman_vla.
-        condition=IfCondition(LaunchConfiguration("use_joy")),
-    )
-
-    # REQUIRED on Jazzy. MecanumDriveController only subscribes to ~/reference
-    # (TwistStamped) - the reference_unstamped topic that existed on Humble is
-    # gone, so plain Twist on /cmd_vel reaches nothing without this relay.
-    twist_relay = Node(
-        package="omniman_ros2_control",
-        executable="twist_to_twist_stamped.py",
-        name="twist_to_twist_stamped",
-        output="screen",
-    )
-
-    keyboard_node = Node(
-        package="teleop_twist_keyboard",
-        executable="teleop_twist_keyboard",
-        name="keyboard_node",
-        output="screen",
-        prefix="xterm -e",
-        condition=IfCondition(LaunchConfiguration("use_keyboard")),
-        # No remap, same as the joystick: teleop_twist_keyboard publishes plain
-        # Twist, so sending it to /cmd_vel_stamped would be a type mismatch
-        # (the controller expects TwistStamped there) and would never connect.
-        # It goes to /cmd_vel and twist_relay converts it.
-    )
-
     # rviz_node = Node(
     #     package="rviz2",
     #     executable="rviz2",
@@ -220,7 +143,7 @@ def generate_launch_description():
     # )
 
     # move_group hosts the planning pipeline + MoveGroupAction server. Only needed in planning mode
-    move_group_node = Node(
+    move_group_node = Node(  # noqa: F841
         package="moveit_ros_move_group",
         executable="move_group",
         output="screen",
@@ -318,24 +241,17 @@ def generate_launch_description():
     return LaunchDescription(
         [
             use_sim_arg,
-            use_joy_arg,
-            use_keyboard_arg,
             use_trajectory_arg,
             control_node,
             robot_state_publisher_node,
             joint_state_broadcaster_spawner,
-            delay_mecanum_controller,
             delay_arm_controller,
             delay_arm_group_position_controller,
             delay_gripper_controller,
-            joy_node,
-            teleop_joy_node,
-            twist_relay,
-            keyboard_node,
-            move_group_node,
+            # move_group_node,
             # rviz_node,
             usb_cam,
             aruco_tracker,
-            rplidar_node
+            # rplidar_node
         ]
     )
