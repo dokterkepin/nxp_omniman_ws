@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omniman_rl"
+version = "0.1.0"
+description = "Isaac Lab reinforcement learning tasks for the Omniman arm"
+requires-python = ">=3.10"
+dependencies = []
+
+# Lets `isaaclab train --task <id>` find the tasks without extra flags.
+[project.entry-points."isaaclab.tasks"]
+omniman_rl = "omniman_rl.tasks"
+
+[tool.setuptools.packages.find]
+include = ["omniman_rl*"]

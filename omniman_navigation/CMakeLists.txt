@@ -11,16 +11,10 @@ install(DIRECTORY
   config
   launch
   maps
+  web
   DESTINATION share/${PROJECT_NAME}
 )
 
-install(PROGRAMS
-  scripts/twist_to_twist_stamped.py
-  scripts/nav_commander.py
-  scripts/get_robot_pose.py
-  scripts/pick_place_shuttle.py
-  DESTINATION lib/${PROJECT_NAME}
-)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)

@@ -1,12 +1,14 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, RegisterEventHandler
-from launch.conditions import IfCondition
+from launch.actions import IncludeLaunchDescription, RegisterEventHandler
 from launch.event_handlers import OnProcessExit
+
+import os
+from ament_index_python.packages import get_package_share_directory
+
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import (
     Command,
     FindExecutable,
-    LaunchConfiguration,
     PathJoinSubstitution,
 )
 from launch_ros.actions import Node
@@ -15,14 +17,6 @@ from launch_ros.substitutions import FindPackageShare
 
 def generate_launch_description():
     pkg_path = FindPackageShare('omniman_vla')
-
-    # Joystick is only for driving the BASE between recording locations -- it is not
-    # part of the VLA action space. Set false if driving from another machine.
-    use_joy_arg = DeclareLaunchArgument(
-        'use_joy',
-        default_value='true',
-        description='Start joy_linux + teleop_twist_joy for driving the mecanum base.',
-    )
 
     robot_controllers = PathJoinSubstitution(
         [pkg_path, 'config', 'controllers_vla.yaml']
@@ -50,7 +44,6 @@ def generate_launch_description():
         output='both',
         remappings=[
             ('/mecanum_drive_controller/reference', '/cmd_vel_stamped'),
-            ('/mecanum_drive_controller/reference_unstamped', '/cmd_vel'),
             ('/mecanum_drive_controller/tf_odometry', '/tf'),
         ],
     )
@@ -95,19 +88,32 @@ def generate_launch_description():
         name='joy_node',
         output='screen',
         parameters=[joystick_config],
-        condition=IfCondition(LaunchConfiguration('use_joy')),
     )
 
-    # No cmd_vel remap: the joystick publishes plain Twist straight onto /cmd_vel,
-    # which is now both what the mecanum controller reads (reference_unstamped) and
-    # what physical_ai_server records as the base action (leader_mobile:/cmd_vel).
-    # Previously remapped to /cmd_vel_stamped, which drove the robot but bypassed
-    # /cmd_vel, so base motion never reached the dataset.
     teleop_joy_node = Node(
-        package='teleop_twist_joy',
-        executable='teleop_node',
+        package="teleop_twist_joy",
+        executable="teleop_node",
         parameters=[joystick_config],
-        condition=IfCondition(LaunchConfiguration('use_joy')),
+    )
+
+    # REQUIRED on Jazzy - see the note above. Converts Twist on /cmd_vel into
+    # TwistStamped on /cmd_vel_stamped for MecanumDriveController.
+    twist_relay = Node(
+        package='omniman_ros2_control',
+        executable='twist_to_twist_stamped.py',
+        name='twist_to_twist_stamped',
+        output='screen',
+    )
+
+    # Replaces teleop_twist_joy: fixed LeKiwi-style speed levels rather than
+    # proportional sticks, so the recorded base action only ever takes a
+    # handful of distinct values. Reads /joy from joy_node above.
+    joy_discrete_node = Node(  # noqa: F841
+        package='omniman_vla',
+        executable='joy_discrete_base.py',
+        name='joy_discrete_base',
+        output='screen',
+        parameters=[joystick_config],
     )
 
     # arm_controller waits on joint_state_broadcaster.
@@ -117,6 +123,10 @@ def generate_launch_description():
             on_exit=[arm_controller_spawner],
         )
     )
+
+    calibration_url = 'file://' + os.path.join(
+        get_package_share_directory('omniman_ros2_control'),
+        'config', 'camera_calibration.yaml')
 
     # Wrist camera (mounted on palm_link, moves with the arm).
     usb_cam = Node(
@@ -129,6 +139,7 @@ def generate_launch_description():
             'focus_auto': 0,
             'focus_absolute': 30,
             'brightness': 128,
+            'camera_info_url': calibration_url,
         }],
     )
 
@@ -160,6 +171,9 @@ def generate_launch_description():
         output="screen",
     )
 
+    # The control lock, policy_runner, sam_detector and visual_align are NOT
+    # started here: run control_launch.py on the GPU PC.
+
     teleop_inference_launch = IncludeLaunchDescription(  # noqa: F841
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
@@ -170,17 +184,18 @@ def generate_launch_description():
 
     return LaunchDescription(
         [
-            use_joy_arg,
             control_node,
             robot_state_publisher_node,
             joint_state_broadcaster_spawner,
             delay_mecanum_controller,
             delay_arm_controller,
             joy_node,
+            # joy_discrete_node,
             teleop_joy_node,
+            twist_relay,
             usb_cam,
             rplidar_node,
             # workspace_cam,
-            # teleop_inference_launch,
+            teleop_inference_launch,
         ]
     )

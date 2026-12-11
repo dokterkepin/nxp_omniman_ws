@@ -124,3 +124,194 @@ ros2 topic echo /rosout --once
 ```bash
 ros2 topic echo /clock --once
 ```
+
+---
+
+## Process & Thread Debugging
+
+### `ps aux` — what is running
+
+```bash
+ps aux                      # everything
+ps aux | grep [r]viz        # brackets stop grep matching itself
+ps aux --sort=-%mem | head  # biggest memory users
+ps aux | cut -c1-95         # trim runaway command lines
+```
+
+The three letters: `a` = all users, `u` = detailed format, `x` = **include
+processes with no terminal** (daemons, background nodes).
+
+Columns:
+
+| column | meaning |
+|---|---|
+| `%CPU` | **average since the process started**, NOT current load |
+| `VSZ`  | virtual address space - often absurd, mostly ignore |
+| `RSS`  | resident memory in KB - the real RAM number |
+| `TTY`  | `?` = no terminal (daemon), `pts/0` = started from a terminal |
+| `STAT` | state + modifiers, see below |
+| `TIME` | total CPU time consumed |
+
+For *current* CPU use `top`, `htop`, or `pidstat 1`.
+
+### STAT codes
+
+```
+S  sleeping (normal)     R  running      D  uninterruptible I/O (cannot be killed)
+Z  zombie                T  stopped
+```
+
+Modifiers stack on: `N` low priority, `<` high priority, `L` **pages locked in
+memory (mlockall)**, `l` multi-threaded, `s` session leader, `+` foreground.
+
+`ros2_control_node` shows `SNLl+`. That `L` confirms `memlock` is working - the
+control loop has its memory pinned and cannot be swapped out.
+
+### Threads (what `ps aux` cannot show)
+
+`ros2_control`'s realtime loop is a **thread**, so the process shows
+`SCHED_OTHER` and tells you nothing. Use `-L`:
+
+```bash
+# threads of one process
+ps -Lo pid,tid,rtprio,cls,psr,comm -p $(pgrep -f ros2_control_node | head -1)
+
+# every realtime thread on the machine (-e = all processes)
+ps -eLo pid,tid,rtprio,cls,psr,comm --sort=-rtprio | awk 'NR==1 || $4!="TS"'
+```
+
+`rtprio` = realtime priority, `cls` = scheduling class (`FF` = SCHED_FIFO,
+`TS` = normal), `psr` = which CPU core. Expect one line with `50 FF`.
+
+`-e` and `-p` are alternatives (all vs one). `-L` turns processes into threads.
+
+### Finding and killing
+
+```bash
+pgrep -af aruco             # -a shows full command line, -f matches it too
+kill -INT <PID>             # kill takes NUMBERS
+pkill -INT -f <pattern>     # pkill takes NAMES/patterns
+```
+
+**`kill` takes PIDs, `pkill` takes names.** `pkill 19038` looks for a process
+*named* "19038", finds nothing, and silently does nothing.
+
+`-f` is needed for ROS nodes because they run from long paths; without it
+`pgrep` only sees the process name, truncated to 15 characters.
+
+**Always preview with `pgrep` before `pkill`** - `pkill -f` matches anything
+whose command line contains the pattern, including the shell you are typing in.
+
+Signals:
+
+```bash
+pkill -INT -f "ros2 launch omniman_ros2_control"   # SIGINT = Ctrl-C, CLEAN
+pkill -9   -f ros2_control_node                    # SIGKILL - NO cleanup
+```
+
+Signal the launch, not individual nodes - it propagates to every node it started.
+Killing a process does NOT means stop the hardware, beaware of this and check if there is a service call too kill the hardware instead of using this
+
+---
+
+## Reading Old Node Logs
+
+Every ROS 2 node writes what it logs to a file in `~/.ros/log/` - one file per
+run. So a mission you ran this afternoon is still there, even after the
+terminal is closed. (A normal terminal does NOT keep its output, and
+`journalctl` only has systemd services - neither helps here.)
+
+The file names are hard to read: `python3_263023_1790144702152.log` =
+`<executable>_<pid>_<start time in ms since 1970>.log`, and every Python node
+is called `python3`. So: first find the file, then open it.
+
+### 1. Add `roslogs` to `~/.bashrc` (once)
+
+```bash
+roslogs() {   # roslogs [node] [how many]   e.g. roslogs pick_place_bt 20
+  for f in $(ls -tr ~/.ros/log/*.log | tail -n ${2:-30}); do
+    node=$(grep -om1 '\] \[[a-z_0-9]*\]' "$f" | tr -d '[] ')
+    [ -n "$1" ] && [ "$node" != "$1" ] && continue
+    ms=$(basename "$f" .log | grep -o '[0-9]*$')
+    start=$(date -d @${ms:0:10} '+%a %m-%d %H:%M:%S')
+    end=$(date -r "$f" '+%H:%M:%S')
+    printf '%s -> %s  %-20s %s\n' "$start" "$end" "${node:-?}" "$(basename $f)"
+  done
+}
+```
+
+Then `source ~/.bashrc`.
+
+### 2. Find the run
+
+```bash
+roslogs                                  # newest 30 log files, any node
+roslogs pick_place_bt                    # only the mission, among the newest 30
+roslogs pick_place_bt 3000               # look further back
+roslogs pick_place_bt 3000 | grep " 09-23 1[2-5]:"    # one afternoon
+```
+
+```
+Wed 09-23 14:25:02 -> 14:31:10  pick_place_bt        python3_263023_1790144702152.log
+```
+
+start date and time -> last line written, node, file name.
+
+**Run not listed?** It only looks at the newest N files, and every node
+writes one - raise the number (`3000`).
+
+### 3. Show the log
+
+```bash
+less ~/.ros/log/python3_263023_1790144702152.log
+```
+
+| key | does |
+|---|---|
+| `G` / `g` | end (how it ended) / start |
+| `/ERROR` then `n` | search, next match |
+| `q` | quit |
+
+Quick looks without opening it:
+
+```bash
+tail -30 ~/.ros/log/<file>.log                  # how it ended
+grep -E "ERROR|WARN" ~/.ros/log/<file>.log      # only the problems
+```
+
+### 4. Nicer viewer: lnav (optional)
+
+```bash
+sudo apt install lnav
+lnav ~/.ros/log/<file>.log                                  # one run
+lnav $(grep -l "\[pick_place_bt\]" ~/.ros/log/*.log)        # every mission run
+```
+
+Colours, `e` / `E` = next / previous error, `q` = quit.
+
+**Do not run `lnav ~/.ros/log/*.log`** - there are thousands of files and
+lnav stops with "Too many open files", showing almost nothing. Always pick
+the files first (as above).
+
+Filter inside lnav: press `:` and type `filter-in <text>`, Enter. Remove it:
+`TAB`, `D`, `TAB`.
+
+### 5. Keep it tidy
+
+```bash
+find ~/.ros/log -name "*.log" -mtime +7 -delete     # delete logs older than a week
+```
+
+Or give every day its own folder - add to `~/.bashrc`:
+
+```bash
+export ROS_LOG_DIR=~/.ros/log/$(date +%Y-%m-%d)
+```
+
+### 6. Save output of anything else
+
+For a command that is not a ROS node, save what it prints yourself:
+
+```bash
+some_command 2>&1 | tee ~/run_$(date +%m%d_%H%M).log
+```
