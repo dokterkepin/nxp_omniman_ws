@@ -123,21 +123,26 @@ an unfinished run with an untrained policy.
 
 ## 5. Run on the real arm (inference)
 
-The package `omniman_rl_inference` runs the trained policy as a ROS 2 node. It reads `/joint_states`
-and a target point, and sends joint position targets to `arm_group_position_controller` at 30 Hz.
-The policy runs in plain numpy, no PyTorch or Isaac Lab is needed on the robot PC.
+The package `omniman_rl_inference` runs the trained policies as ROS 2 nodes. One node,
+`policy_node`, runs every task (reach, lift, ...): it reads `/joint_states` and the task's inputs (a
+target point, the cube), and sends joint position targets to `arm_group_position_controller` at
+30 Hz and open/close to `gripper_controller`. What a policy reads and writes is stored in its
+exported file, so a new task needs no new node. The policy runs in plain numpy, no PyTorch or
+Isaac Lab is needed on the robot PC.
 
-**a. Export the policy (training PC).** This converts the checkpoint to a small file and stores the
-joint limits, home pose and target range with it:
+**a. Export the policy (training PC).** This converts the checkpoint to a small file and stores
+everything the robot side needs with it (joint order, observations, actions, joint limits, start
+pose, target range). It then runs the robot-side code next to the simulator and only writes the
+file if both compute the same observations and joint targets:
 
 ```bash
 cd ~/IsaacLab
-uv run --extra importers python -I ~/workspaces/nxp_omniman_ws/src/omniman_rl/scripts/export_reach_policy.py \
-  ~/IsaacLab/logs/rsl_rl/reach_omniarm/<date_time>/model_999.pt
+uv run --extra importers python -I ~/workspaces/nxp_omniman_ws/src/omniman_rl/scripts/export_policy.py \
+  --task Omniarm-Reach-v0 ~/IsaacLab/logs/rsl_rl/reach_omniarm/<date_time>/model_999.pt
 ```
 
-It writes `omniman_rl_inference/models/reach_policy.npz`. Commit and push it, then `git pull` on the
-robot PC.
+It writes `omniman_rl_inference/models/reach_policy.npz` (`lift_policy.npz` for
+`--task Omniarm-Lift-v0`). Commit and push it, then `git pull` on the robot PC.
 
 **b. Build (robot PC).**
 
@@ -164,7 +169,63 @@ ros2 launch omniman_rl_inference reach_inference.launch.py velocity_scale:=0.3
 It starts from whatever pose the arm is in. The policy was trained around the home pose
 `[0, -0.6, 0, -1.0, 0, 0]` rad, so behaviour far from it is untested.
 
-**e. Enable and send a target:**
+**e. Send a target with the joystick and watch it in RViz.**
+
+![RViz with the robot, the reach box and the target sphere](images/reach_policy.png)
+
+What you see in RViz:
+- the robot model;
+- the white box, the area the policy was trained on (x 0.20 to 0.40, y -0.20 to 0.20, z 0.12 to 0.40 m
+  in `base_link`);
+- the sphere, the target. **Orange** = you are moving it, not sent yet. **Green** = this is where
+  the arm was sent. **Red** = outside the white box, the policy was not trained there (red is shown even after
+  you sent it).
+
+Step by step (steps 1 to 3 each need their own terminal, with the workspace sourced):
+
+1. Start the robot, as in step c:
+
+   ```bash
+   ros2 launch omniman_ros2_control nxp_omniman_launch.py
+   ```
+
+2. Start the joystick driver. It is not part of the policy launch:
+
+   ```bash
+   ros2 run joy_linux joy_linux_node --ros-args -p dev:=/dev/input/js0
+   ```
+
+3. Start the policy (step d). It also starts the joystick target node:
+
+   ```bash
+   ros2 launch omniman_rl_inference reach_inference.launch.py velocity_scale:=0.3
+   ```
+
+4. Open RViz, on any PC with the same `ROS_DOMAIN_ID`:
+
+   ```bash
+   ros2 launch omniman_ros2_control rviz_launch.py
+   ```
+
+   The RViz config already has the `Reach target` display on topic `/reach_target_marker`, and
+   Fixed Frame `base_footprint`. If you do not see the sphere and the box, check that this display is
+   ticked.
+
+5. Move the target with the joystick. The sphere starts in the middle of the white box and turns orange
+   while it moves:
+   - left stick up/down: target forward and back (x)
+   - left stick left/right: target left and right (y)
+   - right stick up/down: target up and down (z)
+
+6. Press **A**. The sphere turns green, the policy is enabled, and the arm moves to the sphere.
+   Move the stick and press **A** again to send a new position.
+
+7. Press **B** to stop. The policy is disabled and the arm holds its last target.
+
+The button and axis numbers are in `omniman_rl_inference/config/joystick.yaml`. For another pad,
+check them with `ros2 topic echo /joy`.
+
+To send a point without the joystick, start the launch with `use_joystick:=false` and use:
 
 ```bash
 ros2 service call /reach_policy/enable std_srvs/srv/SetBool "{data: true}"
@@ -172,7 +233,7 @@ ros2 topic pub --once /reach_policy/target geometry_msgs/msg/PointStamped \
   "{header: {frame_id: base_link}, point: {x: 0.3, y: 0.0, z: 0.25}}"
 ```
 
-Stop with `{data: false}`, the arm holds its last target.
+Stop with `{data: false}`.
 
 Safety built into the node:
 - Does nothing until `~/enable` is called.
@@ -185,21 +246,86 @@ Safety built into the node:
 The numpy controller was checked against the training task in the simulator: observations and joint
 targets match to 1e-6, and all 1409 targets in the test were reached.
 
+**f. Pick and place a cube.** The lift policy grasps the cube and carries it, the reach policy
+moves the gripper away afterwards.
+
+Set up the real scene like the training:
+- a 5 cm cube with a 4 cm ArUco marker (`4X4_50`, id 0) in the middle of the top face, its edges
+  parallel to the cube edges;
+- the table top 23 cm above the bottom of the mobile base (not the wheels), right in front of it;
+- the cube on the table between x 0.17 and 0.44 m and y -0.12 and 0.12 m in `base_link`.
+
+Step by step (each command in its own terminal, with the workspace sourced):
+
+1. Start the robot, camera and ArUco detection:
+
+   ```bash
+   ros2 launch omniman_ros2_control nxp_omniman_launch.py
+   ```
+
+2. Start the joystick driver:
+
+   ```bash
+   ros2 run joy_linux joy_linux_node --ros-args -p dev:=/dev/input/js0
+   ```
+
+3. Start pick and place, slowly at first:
+
+   ```bash
+   ros2 launch omniman_rl_inference pick_place.launch.py velocity_scale:=0.3
+   ```
+
+4. Open RViz (`ros2 launch omniman_ros2_control rviz_launch.py`). The cube is drawn where the
+   robot thinks it is: **blue** = the marker is seen, **yellow** = hidden, last position kept,
+   **purple** = in the gripper. The white box is the area the cube can be carried to.
+
+5. Move the sphere to the place spot with the joystick (its height does not matter, the cube goes
+   back on the table) and press **A**. The arm then:
+   1. moves to the start pose above the table, gripper open;
+   2. grasps the cube and lifts it 6 cm;
+   3. carries it to the place spot, 3 cm above the table;
+   4. opens the gripper;
+   5. moves the gripper 8 cm up.
+
+   Each phase stops the arm if it takes longer than 20 s. **B** stops at any time, the arm holds
+   its position. Follow it with `ros2 topic echo /pick_place/state`.
+
+What to expect (simulator, 512 random trials with this exact sequence): the cube is lifted and
+carried to the spot in 97% of the trials, and the arm is within 1.5 cm of the spot when the gripper
+opens. After the release the cube ends a median 2.2 cm from the spot (44% within 2 cm, 14% within
+1 cm), because it shifts a little when the fingers open. So this places a cube roughly, not
+precisely. A trained release step would improve it.
+
+Only the lift, with the sphere as the goal for the cube:
+`ros2 launch omniman_rl_inference lift_inference.launch.py velocity_scale:=0.3`.
+
+The camera is on the wrist, so the marker is hidden when the gripper is close to the cube.
+`aruco_object_node` then keeps the cube where it was last seen, or moves it with the gripper while
+the gripper holds it. "Holds" means the gripper joint is between `holding_min` and `holding_max` in
+`config/aruco_object.yaml` (0.0 to 0.016 m). Check the real value once with the cube in the
+gripper (`ros2 topic echo /joint_states`) and adjust them if needed.
+
 ## 6. Files
 
 ```
 omniman_rl/                        training side, created for this project, not part of Isaac Lab
 ├── pyproject.toml                 registers the task with Isaac Lab
-├── scripts/export_reach_policy.py checkpoint -> reach_policy.npz
+├── scripts/export_policy.py       checkpoint -> <task>_policy.npz, checked against the simulator
 └── omniman_rl/
     ├── assets/omniarm.py          robot: URDF path, home pose, motor gains
-    ├── mdp/actions.py             speed limited joint action (1 rad/s)
-    └── tasks/reach/               task: targets, rewards, PPO settings
+    ├── mdp/                       speed limited joint action, cube observations and rewards
+    └── tasks/reach/, tasks/lift/  tasks: scene, rewards, randomization, PPO settings
 omniman_rl_inference/              robot side, ROS 2 package
-├── omniman_rl_inference/policy.py   policy and controller logic (numpy)
-├── omniman_rl_inference/reach_node.py   ROS 2 node
-├── launch/, config/               launch file and parameters
-└── models/reach_policy.npz        exported policy
+├── omniman_rl_inference/
+│   ├── policy.py                  runs any exported policy (numpy, no ROS)
+│   ├── policy_node.py             ROS 2 node for any policy: joint states + inputs -> commands
+│   ├── aruco_object_node.py       cube pose from the ArUco marker, follows the gripper when held
+│   ├── aruco_target_node.py       ArUco marker as a reach target
+│   ├── target_joystick_node.py    joystick target marker in RViz
+│   └── pick_place_node.py         pick and place sequence using the two policies
+├── launch/                        reach_inference, lift_inference, pick_place
+├── config/                        parameters of each node
+└── models/                        reach_policy.npz, lift_policy.npz
 ```
 
 `omniman_rl/usd_cache/` and `*.egg-info` are generated.

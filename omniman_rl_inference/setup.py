@@ -19,12 +19,14 @@ setup(
     zip_safe=True,
     maintainer="dokterkepin",
     maintainer_email="btw.sneakythief33@gmail.com",
-    description="Runs a policy trained with Isaac Lab on the real Omniman arm",
+    description="Runs policies trained with Isaac Lab on the real Omniman arm",
     license="Apache-2.0",
     entry_points={
         "console_scripts": [
-            "reach_node = omniman_rl_inference.reach_node:main",
+            "policy_node = omniman_rl_inference.policy_node:main",
+            "aruco_object_node = omniman_rl_inference.aruco_object_node:main",
             "aruco_target_node = omniman_rl_inference.aruco_target_node:main",
+            "pick_place_node = omniman_rl_inference.pick_place_node:main",
             "target_joystick_node = omniman_rl_inference.target_joystick_node:main",
         ],
     },

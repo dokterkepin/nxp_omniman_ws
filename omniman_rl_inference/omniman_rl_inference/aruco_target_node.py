@@ -3,7 +3,7 @@
     /aruco_detections (ArucoDetection) -> median of last N samples
     -> /reach_policy/target (PointStamped)
 
-The point is the marker centre in the camera frame; reach_node converts it to base_link with TF.
+The point is the marker centre in the camera frame; policy_node converts it to base_link with TF.
 A new target is only published when the marker has been steady for `samples` frames and has
 moved more than `min_move` since the last one, so the policy is not retargeted by detection noise.
 """

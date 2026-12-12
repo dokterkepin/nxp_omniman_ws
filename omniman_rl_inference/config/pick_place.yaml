@@ -1,0 +1,17 @@
+# pick_place_node: lift policy picks and carries the cube, reach policy retreats.
+"/**":
+  ros__parameters:
+    lift_policy: /lift_policy
+    reach_policy: /reach_policy
+    object_topic: /lift_policy/object
+    gripper_action: /gripper_controller/gripper_cmd
+    gripper_open: 0.019
+    base_frame: base_link
+    ee_frame: ee_link
+    lift_height: 0.06            # m above where the cube started
+    place_height: 0.045          # m above the table, the cube is released from there (the policy hovers a bit high at the lowest goals)
+    retreat_height: 0.08         # m straight up after the release
+    tolerance: 0.02              # m, goal reached
+    settle_time: 0.5             # s within tolerance before the next phase
+    release_time: 1.0            # s
+    phase_timeout: 20.0          # s, abort if a phase takes longer
