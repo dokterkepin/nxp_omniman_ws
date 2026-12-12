@@ -1,16 +1,19 @@
 """Lift task for the Omniman arm: grasp a cube from the table and carry it to a goal point.
 
-Matches the real setup: a 5 cm cube on a 25 x 23 cm table whose top is 23 cm above the bottom
-of the mobile base, right in front of the robot. The arm starts above the table with the
-gripper open. The cube is placed at a random spot and yaw, and a random goal point is given
-5 to 10 cm above the table. The policy controls the 6 arm joints (speed limited to 1 rad/s)
-and an open/close gripper command. The cube is not released at the goal yet.
+Matches the real setup: a 5 cm cube on a 25 x 23 cm table whose top is about 21.5 cm above the
+bottom of the mobile base (randomized +-2 cm), right in front of the robot. The arm starts above
+the table with the gripper open. The cube is placed at a random spot and yaw, and a random goal
+point is given 3 to 9 cm above the table. The goal moves once in the middle of the episode, so
+the policy also learns to carry a held cube from one point to another (lift, then carry to a
+place spot). The policy controls the 6 arm joints (speed limited to 1 rad/s) and an open/close
+gripper command. Releasing the cube is left to the robot side: it opens the gripper once the
+cube is at the goal.
 
 The 5 cm cube only just fits in the 5.8 cm gripper, so the policy sees the cube yaw (from the
 ArUco marker on the real robot) and is rewarded for turning the gripper to match it.
 
-Domain randomization: cube mass and friction, finger friction, arm motor gains, start pose,
-and noise on every observation.
+Domain randomization: cube mass and friction, finger friction, arm motor gains, arm lag, table
+height and tilt, start pose, and noise on every observation.
 
 All positions are in the base_link frame. base_link is 0.09 m above the floor.
 """
@@ -47,8 +50,8 @@ from omniman_rl.assets import OMNIARM_ARM_JOINTS, OMNIARM_CFG, OMNIARM_FINGER_JO
 FLOOR_Z = -0.09
 BASE_BOTTOM_Z = -0.0775  # bottom of the mobile base body (Base_link mesh), not the wheels
 BASE_FRONT_X = 0.127  # front edge of the mobile base
-TABLE_TOP_Z = BASE_BOTTOM_Z + 0.23  # measured: table top 23 cm above the bottom of the base
-TABLE_HEIGHT_RANDOM = 0.01  # table top height varies by +-1 cm between episodes
+TABLE_TOP_Z = BASE_BOTTOM_Z + 0.215  # measured on the real table: 21.5 cm above the base bottom
+TABLE_HEIGHT_RANDOM = 0.02  # table top height varies by +-2 cm between episodes
 TABLE_GAP = 0.01  # table front edge 1 cm in front of the base
 # The real table is 23 x 25 cm. The simulated one is larger so the cube can start anywhere the
 # arm can grasp it: the table can then be moved further from the robot. The arm reaches the
@@ -62,7 +65,7 @@ CUBE_REST_Z = TABLE_TOP_Z + CUBE_SIZE / 2
 # further the further away the cube is (about 15 deg at x 0.25, 45 deg at 0.42, 55 deg at 0.44).
 CUBE_X = (0.17, 0.44)
 CUBE_Y = (-0.12, 0.12)
-LIFTED_Z = CUBE_REST_Z + 0.025  # cube counts as lifted 2.5 cm above its rest height
+LIFTED_ABOVE_TABLE = CUBE_SIZE / 2 + 0.025  # cube counts as lifted 2.5 cm above its rest height
 GRASP_OFFSET = 0.02  # finger pads are centred 2 cm beyond ee_link along its z axis
 
 # gripper about 10 cm above the cube, tilted ~55 deg down, fingers open. Solved with the arm
@@ -193,17 +196,17 @@ class LiftSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class CommandsCfg:
-    # goal point for the cube, in the base_link frame, 5-9 cm above the table
+    # goal point for the cube, in the base_link frame, 3-9 cm above the table
     # (higher forces a strong tilt, the table top is level with the shoulder)
     object_pose = mdp.UniformPoseCommandCfg(
         asset_name="robot",
         body_name="ee_link",
-        resampling_time_range=(20.0, 20.0),  # longer than an episode, one goal per episode
+        resampling_time_range=(4.0, 6.0),  # about two goals per 10 s episode
         debug_vis=True,
         ranges=mdp.UniformPoseCommandCfg.Ranges(
             pos_x=(0.17, 0.42),
             pos_y=(-0.12, 0.12),
-            pos_z=(CUBE_REST_Z + 0.05, CUBE_REST_Z + 0.09),
+            pos_z=(CUBE_REST_Z + 0.03, CUBE_REST_Z + 0.09),
             roll=(0.0, 0.0),
             pitch=(0.0, 0.0),
             yaw=(0.0, 0.0),
@@ -214,7 +217,11 @@ class CommandsCfg:
 @configclass
 class ActionsCfg:
     arm_action = omni_mdp.IntegratedJointPositionActionCfg(
-        asset_name="robot", joint_names=OMNIARM_ARM_JOINTS, max_velocity=1.0
+        asset_name="robot",
+        joint_names=OMNIARM_ARM_JOINTS,
+        max_velocity=1.0,
+        # the real arm follows its command 0.11 to 0.18 s late (measured on the robot)
+        lag_range=(0.03, 0.22),
     )
     gripper_action = mdp.BinaryJointPositionActionCfg(
         asset_name="robot",
@@ -229,11 +236,11 @@ class ObservationsCfg:
     @configclass
     class PolicyCfg(ObsGroup):
         joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
-        joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
+        joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.05, n_max=0.05))
         # ArUco noise on the real robot: a few millimetres and a few degrees
         object_position = ObsTerm(
             func=omni_mdp.object_position_in_robot_root_frame,
-            noise=Unoise(n_min=-0.005, n_max=0.005),
+            noise=Unoise(n_min=-0.008, n_max=0.008),
         )
         object_yaw = ObsTerm(
             func=omni_mdp.object_yaw_mod90_in_robot_root_frame,
@@ -242,7 +249,7 @@ class ObservationsCfg:
         target_object_position = ObsTerm(
             func=mdp.generated_commands, params={"command_name": "object_pose"}
         )
-        actions = ObsTerm(func=mdp.last_action)
+        actions = ObsTerm(func=omni_mdp.last_action_clipped)
 
         def __post_init__(self):
             self.enable_corruption = True
@@ -359,22 +366,31 @@ class RewardsCfg:
     )
 
     lifting_object = RewTerm(
-        func=omni_mdp.object_is_lifted, params={"minimal_height": LIFTED_Z}, weight=15.0
+        func=omni_mdp.object_is_lifted, params={"above_table": LIFTED_ABOVE_TABLE}, weight=15.0
     )
 
     object_goal_tracking = RewTerm(
         func=omni_mdp.object_goal_distance,
-        params={"std": 0.3, "minimal_height": LIFTED_Z, "command_name": "object_pose"},
+        params={"std": 0.3, "above_table": LIFTED_ABOVE_TABLE, "command_name": "object_pose"},
         weight=16.0,
     )
 
     object_goal_tracking_fine = RewTerm(
         func=omni_mdp.object_goal_distance,
-        params={"std": 0.05, "minimal_height": LIFTED_Z, "command_name": "object_pose"},
-        weight=5.0,
+        params={"std": 0.05, "above_table": LIFTED_ABOVE_TABLE, "command_name": "object_pose"},
+        weight=10.0,
+    )
+
+    # the last centimetres: the cube has to be placed on a spot, not just near it
+    object_goal_tracking_precise = RewTerm(
+        func=omni_mdp.object_goal_distance,
+        params={"std": 0.015, "above_table": LIFTED_ABOVE_TABLE, "command_name": "object_pose"},
+        weight=10.0,
     )
 
     action_rate = RewTerm(func=mdp.action_rate_l2, weight=-1e-4)
+    # keeps the raw actions near [-1, 1], only that part is used
+    action_limit = RewTerm(func=omni_mdp.action_out_of_range, weight=-1e-2)
     joint_vel = RewTerm(
         func=mdp.joint_vel_l2,
         weight=-1e-4,

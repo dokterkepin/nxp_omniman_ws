@@ -52,3 +52,13 @@ def object_yaw_mod90_in_robot_root_frame(
     )
     yaw = yaw_from_quat_xyzw(quat_b)
     return torch.stack([torch.sin(4.0 * yaw), torch.cos(4.0 * yaw)], dim=-1)
+
+
+def last_action_clipped(env: ManagerBasedRLEnv, limit: float = 1.0) -> torch.Tensor:
+    """Last raw action, clipped to [-limit, limit], shape (num_envs, action_dim).
+
+    The arm action only uses clip(a, -1, 1) and the gripper only the sign, so this is all of the
+    last action that matters. Unclipped, the raw values fed back into the policy can drift without
+    bound (seen: gripper output -50 and rising), which blows up the action rate penalty.
+    """
+    return env.action_manager.action.clamp(-limit, limit)
