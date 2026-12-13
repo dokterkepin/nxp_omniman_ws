@@ -69,13 +69,13 @@ class PickPlaceNode(Node):
         p("lift_height", 0.06)  # m straight up after closing
         p("place_height", 0.02)  # m above the table for the release (cube centre + this)
         p("retreat_height", 0.06)  # m straight up after the release
-        p("max_cube_x", 0.28)  # m, the place spot ahead of it must stay in reach
+        p("max_cube_x", 1.0)  # m, no limit (trained on 0.22 to 0.28)
         p("default_ahead", 0.10)  # m, the place spot when ~/place was not set
         p("place_ahead", [0.07, 0.13])  # m, the place spot is this far further out than the cube
         p("place_spread", 0.04)  # m, and at most this far to the side of it
-        p("min_cube_x", 0.22)  # m, closer to the base the arm folds into itself
-        p("max_cube_y", 0.04)  # m, either side
-        p("max_place_y", 0.08)  # m, either side
+        p("min_cube_x", 0.0)  # m, no limit
+        p("max_cube_y", 1.0)  # m, either side, no limit
+        p("max_place_y", 1.0)  # m, either side, no limit
         p("max_cube_yaw", 0.09)  # rad, the cube must stand straight (about 5 degrees)
         p("gripper_yaw", 0.0)  # rad, the cube stands straight, so the gripper points straight
         p("pitch_fraction", 0.5)  # 0 = flattest gripper the arm reaches here, 1 = steepest
@@ -138,10 +138,10 @@ class PickPlaceNode(Node):
         if msg.header.frame_id and msg.header.frame_id != self.base_frame:
             self.get_logger().warn(f"place must be in {self.base_frame}")
             return
-        if not (0.28 <= msg.point.x <= 0.44 and abs(msg.point.y) <= self.p["max_place_y"]):
+        if not (0.0 <= msg.point.x <= 1.0 and abs(msg.point.y) <= self.p["max_place_y"]):
             self.get_logger().warn(
-                f"place spot x {msg.point.x:.2f} y {msg.point.y:+.2f} is outside the trained area "
-                f"(x 0.28 to 0.44, y within {self.p['max_place_y']}), ignored"
+                f"place spot x {msg.point.x:.2f} y {msg.point.y:+.2f} is out of range "
+                f"(x 0 to 1, y within {self.p['max_place_y']}), ignored"
             )
             return
         self.place = np.array([msg.point.x, msg.point.y])

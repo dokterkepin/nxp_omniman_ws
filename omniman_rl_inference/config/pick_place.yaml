@@ -18,13 +18,13 @@
     lift_height: 0.06            # m straight up after closing
     place_height: 0.02           # m above the table for the release
     retreat_height: 0.06         # m straight up after the release
-    min_cube_x: 0.22             # m, closer to the base the arm folds into itself
-    max_cube_x: 0.28             # m, the place spot ahead of it must stay in reach
+    min_cube_x: 0.0              # m, no limit (the policy was trained on x 0.22 to 0.28, |y| <= 0.04)
+    max_cube_x: 1.0              # m, no limit
     default_ahead: 0.10          # m, the place spot when none was set: this far ahead of the cube
     place_ahead: [0.07, 0.13]    # m, the place spot is this far further out than the cube
     place_spread: 0.04           # m, and at most this far to the side of it
-    max_cube_y: 0.04             # m, either side
-    max_place_y: 0.08            # m, either side (place x must be 0.20 to 0.40)
+    max_cube_y: 1.0              # m, either side, no limit
+    max_place_y: 1.0             # m, either side, no limit
     max_cube_yaw: 0.09           # rad, the cube must stand straight (about 5 degrees), else it asks you to straighten it
     gripper_yaw: 0.0             # rad, the cube always stands straight
     pitch_fraction: 0.5          # 0 = flattest gripper the arm reaches there, 1 = steepest
