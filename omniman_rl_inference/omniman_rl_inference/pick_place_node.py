@@ -23,9 +23,11 @@ starts, and the pauses are parameters. The cube is assumed not to move between d
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 import rclpy
+from ament_index_python.packages import get_package_share_directory
 from control_msgs.action import GripperCommand
 from geometry_msgs.msg import PointStamped, PoseStamped
 from rclpy.action import ActionClient
@@ -93,9 +95,14 @@ class PickPlaceNode(Node):
         p("wait_lift", 1.5)
         p("wait_place", 1.5)
         p("wait_release", 2.0)
+        # approach_settings.yaml: the numbers the policy was trained with (pitch table, grasp
+        # height, place spot). A bare name is looked for in this package's config folder. Empty
+        # keeps the numbers of this file, which are those of the first policy (approach_policy)
+        p("settings_file", "")
         p("max_tries", 3)  # grasp attempts before giving up
         p("move_timeout", 25.0)  # s per move
 
+        self._load_settings()
         self.base_frame, self.ee_frame = self.p["base_frame"], self.p["ee_frame"]
         self.object = None
         self.object_yaw = 0.0
@@ -126,6 +133,25 @@ class PickPlaceNode(Node):
         self.state_pub = self.create_publisher(String, "~/state", 10)
         self.create_timer(1.0 / 30.0, self._on_timer)
         self.get_logger().info("set ~/place, then call ~/enable true to pick and place the cube")
+
+    def _load_settings(self):
+        """Take the trained numbers from the settings file, if one is named."""
+        self.place_x_range = None
+        name = str(self.p["settings_file"])
+        if not name:
+            return
+        path = name
+        if not os.path.isabs(name):
+            share = get_package_share_directory("omniman_rl_inference")
+            path = os.path.join(share, "config", name)
+        s = wp.load_settings(path)
+        self.p["grasp_height_offset"] = float(s["grasp_height_offset"])
+        self.p["place_ahead"] = [float(v) for v in s["place_ahead"]]
+        self.p["place_spread"] = float(s["place_spread"])
+        self.p["default_ahead"] = float(np.mean(s["place_ahead"]))
+        self.p["home_pose"] = [float(v) for v in s["home_ee_pose"]]
+        self.place_x_range = [float(v) for v in s["place_x_range"]]
+        self.get_logger().info(f"settings from {path}")
 
     # -- inputs ---------------------------------------------------------------------------
 
@@ -271,8 +297,10 @@ class PickPlaceNode(Node):
         up = np.array([0.0, 0.0, 1.0])
         back = self.p["pregrasp_distance"] * wp.pregrasp_scale(cube[0])
         # without ~/place the cube is put down straight ahead of where it stood
-        ahead = [self.p["default_ahead"], 0.0]
-        place_xy = self.place if self.place is not None else cube[:2] + ahead
+        step = self.p["default_ahead"]
+        if self.place_x_range is not None and cube[0] + step > self.place_x_range[1]:
+            step = -step  # too far out for the arm: put it down behind the cube
+        place_xy = self.place if self.place is not None else cube[:2] + [step, 0.0]
         place_point = np.array([place_xy[0], place_xy[1], cube[2] + self.p["place_height"]])
         place_pitch = wp.pitch_for(place_point[0], self.p["pitch_fraction"])
         self.waypoints = {
@@ -301,9 +329,19 @@ class PickPlaceNode(Node):
             ahead = float(self.place[0]) - x
             low, high = self.p["place_ahead"]
             side = float(self.place[1]) - y
-            if not (low <= ahead <= high) or abs(side) > self.p["place_spread"]:
+            behind_ok = self.place_x_range is not None
+            px = float(self.place[0])
+            if behind_ok and not (self.place_x_range[0] <= px <= self.place_x_range[1]):
                 return (
-                    f"the place spot must be {low} to {high} m further out than the cube and "
+                    f"the place spot x {px:.2f} m is out of reach: it must be "
+                    f"between {self.place_x_range[0]} and {self.place_x_range[1]} m"
+                )
+            if not (low <= abs(ahead) <= high) or (ahead < 0 and not behind_ok) or (
+                abs(side) > self.p["place_spread"]
+            ):
+                return (
+                    f"the place spot must be {low} to {high} m further out"
+                    f"{' (or nearer)' if behind_ok else ''} than the cube and "
                     f"within {self.p['place_spread']} m sideways (the open fingers would hit "
                     f"the cube beside it); now {ahead:+.2f} m ahead, {side:+.2f} m sideways"
                 )

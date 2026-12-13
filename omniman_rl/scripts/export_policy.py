@@ -81,15 +81,23 @@ def build_spec(env, task: str) -> dict:
     ):
         size = int(np.prod(dim))
         func = cfg.func
-        if func in (mdp.joint_pos_rel, mdp.joint_vel_rel):
+        if func in (mdp.joint_pos_rel, mdp.joint_vel_rel, mdp.joint_pos):
             asset_cfg = cfg.params.get("asset_cfg")
             joints = joint_names_of(robot, asset_cfg) if asset_cfg else list(robot.joint_names)
-            kind = "joint_pos_rel" if func is mdp.joint_pos_rel else "joint_vel"
+            kind = {mdp.joint_pos_rel: "joint_pos_rel", mdp.joint_pos: "joint_pos"}.get(
+                func, "joint_vel"
+            )
             term = {"type": kind, "joints": joints}
-        elif func is omni_mdp.object_position_in_robot_root_frame:
+        elif func in (
+            omni_mdp.object_position_in_robot_root_frame,
+            omni_mdp.cube_seen_position,
+        ):
             term = {"type": "position", "input": "object"}
             inputs.setdefault("object", {"yaw": False})
-        elif func is omni_mdp.object_yaw_mod90_in_robot_root_frame:
+        elif func in (
+            omni_mdp.object_yaw_mod90_in_robot_root_frame,
+            omni_mdp.cube_seen_yaw_mod90,
+        ):
             term = {"type": "yaw_mod90", "input": "object"}
             inputs.setdefault("object", {})["yaw"] = True
         elif func is mdp.generated_commands:
@@ -169,7 +177,13 @@ def robot_side_state(env, i: int):
         robot.data.root_quat_w.torch[i : i + 1],
     )
     inputs = {}
-    if "object" in env.scene.keys():
+    active = env.command_manager.active_terms
+    cube = env.command_manager.get_term("cube") if "cube" in active else None
+    if cube is not None:  # pick: the policy is told the cube as read once, with its small error
+        inputs["object"] = Input(
+            cube.cube_seen[i].cpu().numpy().astype(np.float64), float(cube.yaw_seen[i])
+        )
+    elif "object" in env.scene.keys():
         obj = env.scene["object"]
         p, quat = subtract_frame_transforms(
             root_p,
@@ -179,6 +193,8 @@ def robot_side_state(env, i: int):
         )
         inputs["object"] = Input(p[0].cpu().numpy(), float(yaw_from_quat_xyzw(quat)[0]))
     for name in env.command_manager.active_terms:
+        if name == "cube":
+            continue
         command = env.command_manager.get_command(name)[i].cpu().numpy()
         inputs["target"] = Input(command[:3], quat=command[3:7])
     return q, qd, inputs
@@ -189,6 +205,11 @@ def main():
     env_cfg, _ = resolve_task_config(args.task, "")
     env_cfg.scene.num_envs = NUM_ENVS
     env_cfg.observations.policy.enable_corruption = False  # compare without noise
+    # the arm's trained speed noise is not part of the check
+    for term in vars(env_cfg.actions).values():
+        for noise in ("velocity_noise", "acceleration_noise"):
+            if hasattr(term, noise):
+                setattr(term, noise, 0.0)
     task = args.task.split("-")[1].lower()
     out = Path(args.out) if args.out else INFERENCE_SRC / "models" / f"{task}_policy.npz"
 

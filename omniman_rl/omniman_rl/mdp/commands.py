@@ -5,7 +5,7 @@ The robot side steps through four waypoints, the training does the same in this 
     0 pregrasp  behind the cube along the tool axis, a bit higher (the gripper still points at it)
     1 grasp     the finger pads around the cube
     2 lift      straight up from the grasp
-    3 place     a spot on the table just ahead of the cube
+    3 place     a spot on the table ahead of the cube, or behind it when ahead is out of reach
 
 The command is the pose of ee_link in the robot base frame: position (x, y, z) and the
 orientation as a quaternion (x, y, z, w). The gripper pitch (how far the tool axis points down)
@@ -45,10 +45,12 @@ if TYPE_CHECKING:
 PREGRASP, GRASP, LIFT, PLACE = 0, 1, 2, 3
 
 # pitch (degrees, tool axis pointing down) the arm can reach at a grasp point distance x, at the
-# height of the cube. Found by scanning the arm forward kinematics within the joint limits.
-_PITCH_X = (0.0, 0.27, 0.33, 0.36, 0.39, 0.42, 0.45, 0.60)
-_PITCH_MIN = (36.0, 36.0, 22.0, 20.0, 20.0, 20.0, 20.0, 20.0)
-_PITCH_MAX = (60.0, 60.0, 60.0, 60.0, 52.0, 44.0, 34.0, 34.0)
+# height of the cube, for y up to +-0.08. Found by inverse kinematics within the joint limits, with
+# about 5 degrees of margin: near the base only a steep gripper reaches the cube, further out a
+# flatter one. Flatter than about 30 degrees needs a very different arm shape, so it is left out.
+_PITCH_X = (0.0, 0.20, 0.24, 0.28, 0.32, 0.35, 0.38, 0.60)
+_PITCH_MIN = (45.0, 45.0, 45.0, 40.0, 32.0, 30.0, 30.0, 30.0)
+_PITCH_MAX = (60.0, 60.0, 58.0, 58.0, 58.0, 56.0, 52.0, 52.0)
 
 
 def interp(x: torch.Tensor, xs, ys) -> torch.Tensor:
@@ -61,13 +63,12 @@ def interp(x: torch.Tensor, xs, ys) -> torch.Tensor:
     return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 
 
-def pitch_window(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+def pitch_window(
+    x: torch.Tensor, xs=_PITCH_X, lows=_PITCH_MIN, highs=_PITCH_MAX
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Lowest and highest gripper pitch in radians for a grasp point at distance x."""
     to_rad = math.pi / 180.0
-    return (
-        interp(x, _PITCH_X, _PITCH_MIN) * to_rad,
-        interp(x, _PITCH_X, _PITCH_MAX) * to_rad,
-    )
+    return interp(x, xs, lows) * to_rad, interp(x, xs, highs) * to_rad
 
 
 def tool_orientation(pitch: torch.Tensor, yaw: torch.Tensor) -> torch.Tensor:
@@ -132,9 +133,19 @@ class CubePoseCommand(UniformPoseCommand):
 
         # the cube always stands straight, so the gripper always points straight ahead
         yaw = torch.zeros(n, device=self.device)
-        # place spot: on the table just ahead of the cube. Beside it the open fingers (6.9 cm to
-        # either side of the gripper centre) would hit the cube, ahead they are only 2.9 cm wide.
-        place_x = cube[:, 0] + uniform(*cfg.place_ahead)
+        # place spot: on the table ahead of the cube, or behind it when ahead would be out of
+        # reach (here the cube does not move with the gripper, so the open fingers must miss it).
+        # Beside it the fingers (6.9 cm to either side of the gripper centre) would hit the cube,
+        # ahead or behind they are only 2.9 cm wide.
+        step = uniform(*cfg.place_ahead)
+        ahead = cube[:, 0] + step
+        behind = cube[:, 0] - step
+        ahead_ok = ahead <= cfg.place_x_range[1]
+        behind_ok = behind >= cfg.place_x_range[0]
+        coin = torch.rand(n, device=self.device) < 0.5
+        use_ahead = ahead_ok & (~behind_ok | coin)
+        use_ahead |= ~ahead_ok & ~behind_ok  # neither fits: the nearer end of the range
+        place_x = torch.where(use_ahead, ahead, behind).clamp(*cfg.place_x_range)
         place_y = (cube[:, 1] + uniform(-cfg.place_spread, cfg.place_spread)).clamp(
             -cfg.place_y_limit, cfg.place_y_limit
         )
@@ -146,8 +157,8 @@ class CubePoseCommand(UniformPoseCommand):
         spread = torch.where(is_place, uniform(0.0, 0.04), uniform(-0.003, 0.003))
         grasp_z = cube[:, 2] + cfg.grasp_height_offset + spread
 
-        low, high = pitch_window(grasp_x)
-        pitch = low + (high - low) * uniform(0.15, 0.85)
+        low, high = pitch_window(grasp_x, cfg.pitch_x, cfg.pitch_min, cfg.pitch_max)
+        pitch = low + (high - low) * uniform(*cfg.pitch_fraction)
         quat = tool_orientation(pitch, yaw)
         axis = quat_apply(quat, torch.tensor([0.0, 0.0, 1.0], device=self.device).expand(n, 3))
 
@@ -176,6 +187,12 @@ class CubePoseCommandCfg(UniformPoseCommandCfg):
     # back along the tool axis from the grasp
     pregrasp_distance: tuple[float, float] = (0.06, 0.10)
     lift_height: tuple[float, float] = (0.04, 0.08)
-    place_ahead: tuple[float, float] = (0.08, 0.12)  # further out than the cube
+    place_ahead: tuple[float, float] = (0.07, 0.11)  # further out (or in) than the cube
+    place_x_range: tuple[float, float] = (0.20, 0.38)  # where the place spot can be
     place_spread: float = 0.03  # sideways, either way
-    place_y_limit: float = 0.12
+    place_y_limit: float = 0.08
+    # gripper pitch window (degrees) by grasp point distance, and where in it training picks
+    pitch_x: tuple[float, ...] = _PITCH_X
+    pitch_min: tuple[float, ...] = _PITCH_MIN
+    pitch_max: tuple[float, ...] = _PITCH_MAX
+    pitch_fraction: tuple[float, float] = (0.2, 0.8)

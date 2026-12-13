@@ -29,3 +29,15 @@ def test_pregrasp_shrinks_near_the_base():
     assert wp.pregrasp_scale(0.17) == 0.5
     assert wp.pregrasp_scale(0.40) == 1.0
     assert 0.5 < wp.pregrasp_scale(0.23) < 1.0
+
+
+def test_settings_file_sets_the_pitch_table():
+    old = (wp._PITCH_X, wp._PITCH_MIN, wp._PITCH_MAX)
+    try:
+        s = wp.load_settings("config/approach_settings.yaml")
+        assert len(s["home_ee_pose"]) == 7
+        # near the base only a steep gripper reaches the cube, further out a flatter one
+        assert np.degrees(wp.pitch_for(0.20, 0.0)) >= 45.0
+        assert np.degrees(wp.pitch_for(0.38, 0.0)) <= 31.0
+    finally:
+        wp._PITCH_X, wp._PITCH_MIN, wp._PITCH_MAX = old

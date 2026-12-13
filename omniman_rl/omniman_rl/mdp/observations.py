@@ -62,3 +62,14 @@ def last_action_clipped(env: ManagerBasedRLEnv, limit: float = 1.0) -> torch.Ten
     bound (seen: gripper output -50 and rising), which blows up the action rate penalty.
     """
     return env.action_manager.action.clamp(-limit, limit)
+
+
+def cube_seen_position(env: ManagerBasedRLEnv, command_name: str = "cube") -> torch.Tensor:
+    """The cube position as the camera read it once before the pick (base frame), (num_envs, 3)."""
+    return env.command_manager.get_term(command_name).cube_seen
+
+
+def cube_seen_yaw_mod90(env: ManagerBasedRLEnv, command_name: str = "cube") -> torch.Tensor:
+    """The cube yaw as read once, as (sin 4*yaw, cos 4*yaw), shape (num_envs, 2)."""
+    yaw = env.command_manager.get_term(command_name).yaw_seen
+    return torch.stack([torch.sin(4.0 * yaw), torch.cos(4.0 * yaw)], dim=-1)

@@ -5,6 +5,7 @@ order, which observation terms the policy reads and which action terms it writes
 
     observation terms                    action terms
     joint_pos_rel  q - default_q         integrated_joint_position  target += clip(a) * vmax * dt
+    joint_pos      q (a finger)
     joint_vel      qd                    binary_joint_position      a < 0 -> close, else open
     position       x y z of an input
     yaw_mod90      sin/cos(4 yaw) of an input
@@ -125,6 +126,8 @@ class PolicyRunner:
             kind = term["type"]
             if kind == "joint_pos_rel":
                 parts.append([q[j] - self.policy.default_q[j] for j in term["joints"]])
+            elif kind == "joint_pos":
+                parts.append([q[j] for j in term["joints"]])
             elif kind == "joint_vel":
                 parts.append([qd[j] for j in term["joints"]])
             elif kind == "position":

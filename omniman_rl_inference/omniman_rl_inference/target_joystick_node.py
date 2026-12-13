@@ -42,9 +42,13 @@ class TargetJoystickNode(Node):
             return self.get_parameter(name).value
 
         spec = json.loads(str(np.load(param("policy_path"))["spec"]))
-        self.box_min = np.array(spec["inputs"]["target"]["min"], dtype=float)
-        self.box_max = np.array(spec["inputs"]["target"]["max"], dtype=float)
-        self.position = (self.box_min + self.box_max) / 2.0
+        target = spec["inputs"].get("target")  # a policy without a target (pick): A only enables
+        if target:
+            self.position = (
+                np.array(target["min"], dtype=float) + np.array(target["max"], dtype=float)
+            ) / 2.0
+        else:
+            self.position = None
         self.speed = float(param("speed"))
         self.deadzone = float(param("deadzone"))
         self.axes = [param(n) for n in ("axis_forward", "axis_left", "axis_up")]
@@ -93,6 +97,9 @@ class TargetJoystickNode(Node):
     # -- actions --------------------------------------------------------------------------
 
     def _send(self):
+        if self.position is None:
+            self._call(self.enable, SetBool.Request(data=True))
+            return
         msg = PointStamped()
         msg.header.frame_id = self.frame
         msg.point.x, msg.point.y, msg.point.z = (float(v) for v in self.position)
@@ -130,6 +137,8 @@ class TargetJoystickNode(Node):
 
     def _on_timer(self):
         forward, left, up = (self._axis(i) for i in self.axes)
+        if self.position is None:
+            return
         step = np.array([forward, left, up]) * self.speed * self.dt
         self.position = self.position + step
 

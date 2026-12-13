@@ -5,7 +5,7 @@ side closes it. The policy follows a pose command (position and gripper pitch/ya
 see omniman_rl.mdp.commands) that steps through four waypoints:
 
     pregrasp (behind the cube, along the tool axis) -> grasp (pads around the cube)
-    -> lift (straight up) -> place (a spot on the table just ahead of the cube)
+    -> lift (straight up) -> place (a spot on the table ahead of or behind the cube)
 
 Precision before speed: the joint speed limit is 0.5 rad/s, the position reward is sharp down to
 7 mm, standing still at the waypoint is rewarded, and every centimetre the cube is pushed costs a
@@ -19,6 +19,7 @@ All positions are in the base_link frame.
 import isaaclab.envs.mdp as mdp
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
+from isaaclab.cloner.clone_plan import grid_transforms
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import EventTermCfg as EventTerm
@@ -33,28 +34,15 @@ from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
 from omniman_rl import mdp as omni_mdp
 from omniman_rl.assets import OMNIARM_ARM_JOINTS, OMNIARM_CFG, OMNIARM_FINGER_JOINTS
+from omniman_rl.tasks.approach import settings as cfg
+from omniman_rl.tasks.approach.settings import CUBE_X, CUBE_Y, HOME_JOINT_POS, TABLE_HEIGHT_RANDOM
 from omniman_rl.tasks.lift.lift_env_cfg import (
     CUBE_SIZE,
     GRASP_OFFSET,
-    TABLE_HEIGHT_RANDOM,
     LiftPhysicsCfg,
     LiftSceneCfg,
 )
 
-# the real arm's home pose (measured at rest), the gripper open
-HOME_JOINT_POS = {
-    "shoulder_yaw_joint": -0.083,
-    "upper_shoulder_pitch_joint": 0.585,
-    "arm_yaw_joint": 0.0,
-    "forearm_pitch_joint": -1.506,
-    "wrist_pitch_joint": 1.391,
-    "palm_yaw_joint": -0.042,
-    "left_finger_prismatic_joint": 0.019,
-    "right_finger_prismatic_joint": -0.019,
-}
-MAX_JOINT_SPEED = 0.5  # rad/s, slow on purpose
-CUBE_X = (0.22, 0.28)  # where the cube can stand, base_link frame
-CUBE_Y = (-0.04, 0.04)  # small area on purpose: the arm reaches the cube reliably only here
 SPAWN_X = (0.17 + 0.44) / 2  # where LiftSceneCfg puts the cube before the reset moves it
 
 
@@ -81,7 +69,18 @@ class CommandsCfg:
     ee_pose = omni_mdp.CubePoseCommandCfg(
         asset_name="robot",
         body_name="ee_link",
-        resampling_time_range=(3.5, 4.5),  # about three waypoints per episode
+        resampling_time_range=cfg.WAYPOINT_TIME,  # about three waypoints per episode
+        grasp_height_offset=cfg.GRASP_HEIGHT_OFFSET,
+        pregrasp_distance=cfg.PREGRASP_DISTANCE,
+        lift_height=cfg.LIFT_HEIGHT,
+        place_ahead=cfg.PLACE_AHEAD,
+        place_x_range=cfg.PLACE_X_RANGE,
+        place_spread=cfg.PLACE_SPREAD,
+        place_y_limit=cfg.PLACE_Y_LIMIT,
+        pitch_x=cfg.PITCH_X,
+        pitch_min=cfg.PITCH_MIN,
+        pitch_max=cfg.PITCH_MAX,
+        pitch_fraction=cfg.PITCH_FRACTION,
         debug_vis=True,
         cube_size=CUBE_SIZE,
         grasp_offset=GRASP_OFFSET,
@@ -104,11 +103,11 @@ class ActionsCfg:
     arm_action = omni_mdp.IntegratedJointPositionActionCfg(
         asset_name="robot",
         joint_names=OMNIARM_ARM_JOINTS,
-        max_velocity=MAX_JOINT_SPEED,
-        lag_range=(0.03, 0.22),  # measured on the real arm: 0.11 to 0.18 s
+        max_velocity=cfg.MAX_JOINT_SPEED,
+        lag_range=cfg.ARM_LAG_RANGE,
         # the gripper stays fully open (5.8 cm between the pads), the robot side closes it
-        hold_joints=["left_finger_prismatic_joint", "right_finger_prismatic_joint"],
-        hold_positions=[0.019, -0.019],
+        hold_joints=["gripper_prismatic_joint", "right_finger_prismatic_joint"],
+        hold_positions=list(cfg.GRIPPER_OPEN),
     )
 
 
@@ -159,7 +158,7 @@ class EventCfg:
         mode="reset",
         params={
             "asset_cfg": SceneEntityCfg("robot", joint_names=OMNIARM_ARM_JOINTS),
-            "position_range": (-0.1, 0.1),
+            "position_range": (-cfg.HOME_RANDOM, cfg.HOME_RANDOM),
             "velocity_range": (0.0, 0.0),
         },
     )
@@ -213,44 +212,45 @@ class RewardsCfg:
     # getting there: coarse, fine and to the millimetre
     position_coarse = RewTerm(
         func=mdp.position_command_error_tanh,
-        weight=1.0,
+        weight=cfg.REWARDS["position_coarse"],
         params={"std": 0.1, "command_name": "ee_pose", "asset_cfg": ARM},
     )
     position_fine = RewTerm(
         func=mdp.position_command_error_tanh,
-        weight=2.0,
+        weight=cfg.REWARDS["position_fine"],
         params={"std": 0.02, "command_name": "ee_pose", "asset_cfg": ARM},
     )
     position_precise = RewTerm(
         func=mdp.position_command_error_tanh,
-        weight=3.0,
+        weight=cfg.REWARDS["position_precise"],
         params={"std": 0.007, "command_name": "ee_pose", "asset_cfg": ARM},
     )
     # every centimetre away costs, however far: no flat spot where only the angle is worth anything
     position_distance = RewTerm(
         func=mdp.position_command_error,
-        weight=-2.0,
+        weight=cfg.REWARDS["position_distance"],
         params={"command_name": "ee_pose", "asset_cfg": ARM},
     )
+    # the gripper angle matters as much as the position: 4 mm of room per side at the cube
     orientation_distance = RewTerm(
         func=omni_mdp.orientation_angle_error,
-        weight=-3.0,
+        weight=cfg.REWARDS["orientation_distance"],
         params={"command_name": "ee_pose", "asset_cfg": ARM},
     )
     orientation = RewTerm(
         func=omni_mdp.orientation_tracking_tanh,
-        weight=1.0,
+        weight=cfg.REWARDS["orientation"],
         params={"std": 0.3, "command_name": "ee_pose", "asset_cfg": ARM},
     )
     orientation_fine = RewTerm(
         func=omni_mdp.orientation_tracking_tanh,
-        weight=1.0,
-        params={"std": 0.08, "command_name": "ee_pose", "asset_cfg": ARM},
+        weight=cfg.REWARDS["orientation_fine"],
+        params={"std": 0.05, "command_name": "ee_pose", "asset_cfg": ARM},
     )
     # the robot side waits at every waypoint: arrive and stand still
     hold = RewTerm(
         func=omni_mdp.pose_hold,
-        weight=2.0,
+        weight=cfg.REWARDS["hold"],
         params={
             "std": 0.01,
             "command_name": "ee_pose",
@@ -261,18 +261,26 @@ class RewardsCfg:
 
     # the cube stays where it is
     cube_pushed = RewTerm(
-        func=omni_mdp.object_pushed_penalty, weight=-300.0, params={"tolerance": 0.004}
+        func=omni_mdp.object_pushed_penalty,
+        weight=cfg.REWARDS["cube_pushed"],
+        params={"tolerance": cfg.CUBE_PUSH_TOLERANCE},
     )
     cube_lost = RewTerm(
-        func=mdp.is_terminated_term, weight=-50.0, params={"term_keys": "cube_pushed_away"}
+        func=mdp.is_terminated_term,
+        weight=cfg.REWARDS["cube_lost"],
+        params={"term_keys": "cube_pushed_away"},
     )
 
     # the gripper stays off the table
     table_touch = RewTerm(
-        func=omni_mdp.table_touch_penalty, weight=-300.0, params={"margin": 0.002}
+        func=omni_mdp.table_touch_penalty,
+        weight=cfg.REWARDS["table_touch"],
+        params={"margin": cfg.TABLE_MARGIN},
     )
     table_lost = RewTerm(
-        func=mdp.is_terminated_term, weight=-50.0, params={"term_keys": "table_pressed"}
+        func=mdp.is_terminated_term,
+        weight=cfg.REWARDS["table_lost"],
+        params={"term_keys": "table_pressed"},
     )
 
     action_rate = RewTerm(func=mdp.action_rate_l2, weight=-1e-4)
@@ -283,8 +291,10 @@ class RewardsCfg:
 @configclass
 class TerminationsCfg:
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
-    cube_pushed_away = DoneTerm(func=omni_mdp.object_pushed, params={"threshold": 0.04})
-    table_pressed = DoneTerm(func=omni_mdp.table_pressed, params={"depth": 0.008})
+    cube_pushed_away = DoneTerm(
+        func=omni_mdp.object_pushed, params={"threshold": cfg.CUBE_PUSH_LIMIT}
+    )
+    table_pressed = DoneTerm(func=omni_mdp.table_pressed, params={"depth": cfg.TABLE_DEPTH})
 
 
 @configclass
@@ -301,7 +311,7 @@ class CurriculumCfg:
 
 @configclass
 class OmniarmApproachEnvCfg(ManagerBasedRLEnvCfg):
-    scene: ApproachSceneCfg = ApproachSceneCfg(num_envs=4096, env_spacing=2.0)
+    scene: ApproachSceneCfg = ApproachSceneCfg(num_envs=4096, env_spacing=cfg.ENV_SPACING)
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
     commands: CommandsCfg = CommandsCfg()
@@ -312,18 +322,30 @@ class OmniarmApproachEnvCfg(ManagerBasedRLEnvCfg):
 
     def __post_init__(self):
         self.decimation = 4  # 30 Hz control
-        self.episode_length_s = 14.0
+        self.episode_length_s = cfg.EPISODE_LENGTH
         self.sim.dt = 1 / 120
         # with --viz the viewer draws only a few arms, every third control step, so it stays light
-        self.sim.render_interval = self.decimation * 3
+        self.sim.render_interval = self.decimation * cfg.RENDER_EVERY
         self.sim.physics = LiftPhysicsCfg()
         self.sim.visualizer_cfgs = VisualizerCfg(
-            max_visible_envs=4,
-            eye=(1.2, -1.2, 0.8),
-            lookat=(0.25, 0.0, 0.05),
+            max_visible_envs=len(cfg.VISIBLE_ENVS),
+            visible_env_indices=list(cfg.VISIBLE_ENVS),
+            randomly_sample_visible_envs=False,
+            focal_length=cfg.CAMERA_FOCAL_LENGTH,
             cameras=[
                 TrackingCameraCfg(
-                    eye=(0.9, -0.9, 0.6), lookat=(0.25, 0.0, 0.05), focal_length=28.0
+                    eye=cfg.CAMERA_EYE,
+                    lookat=cfg.CAMERA_LOOKAT,
+                    focal_length=cfg.CAMERA_FOCAL_LENGTH,
+                    env_index=cfg.CAMERA_ENV,
                 )
             ],
         )
+        self.set_viewer_num_envs(cfg.VIEWER_NUM_ENVS)
+
+    def set_viewer_num_envs(self, num_envs: int):
+        """Start the window next to the robots: where they stand depends on how many there are."""
+        origins, _ = grid_transforms(num_envs, self.scene.env_spacing)
+        origin = origins[min(cfg.CAMERA_ENV, num_envs - 1)]
+        self.sim.visualizer_cfgs.eye = tuple(float(v) for v in origin + cfg.CAMERA_EYE)
+        self.sim.visualizer_cfgs.lookat = tuple(float(v) for v in origin + cfg.CAMERA_LOOKAT)

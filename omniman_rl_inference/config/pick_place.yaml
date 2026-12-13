@@ -8,11 +8,17 @@
     gripper_action: /gripper_controller/gripper_cmd
     gripper_open: 0.019
     gripper_closed: -0.010
+    # the gripper holds the cube when it stops in here after closing; closed on nothing it reaches
+    # gripper_closed (-0.010). A cube gripped off-centre can read as low as 0.001
+    holding_band: [-0.005, 0.0165]
     base_frame: base_link
     ee_frame: ee_link
     # arm home pose as an ee_link pose (x y z qx qy qz qw), joints
     # [-0.083, 0.585, -0.000, -1.506, 1.391, -0.042]
     home_pose: [0.1861, 0.0046, 0.2607, -0.0572, 0.9134, 0.0083, 0.4029]
+    # the numbers a policy was trained with: leave empty for approach_policy (the first one), use
+    # approach_settings.yaml for a policy trained with that file (pitch table, grasp height, place)
+    settings_file: ""
     pregrasp_distance: 0.08      # m behind the cube, along the gripper axis
     grasp_height_offset: 0.012   # m above the cube centre, the lower edge of the fingers must clear the table
     lift_height: 0.06            # m straight up after closing
@@ -25,13 +31,13 @@
     place_spread: 0.04           # m, and at most this far to the side of it
     max_cube_y: 1.0              # m, either side, no limit
     max_place_y: 1.0             # m, either side, no limit
-    max_cube_yaw: 0.09           # rad, the cube must stand straight (about 5 degrees), else it asks you to straighten it
+    max_cube_yaw: 0.16           # rad, the cube must stand about straight (9 degrees still fits the fingers)
     gripper_yaw: 0.0             # rad, the cube always stands straight
     pitch_fraction: 0.5          # 0 = flattest gripper the arm reaches there, 1 = steepest
     tolerance: 0.012             # m, waypoint reached
     angle_tolerance: 0.30        # rad, lift, place and retreat (a tilt matters little there)
     align_tolerance: 0.006       # m, pregrasp and grasp: the cube has only 4 mm of room per side
-    align_angle_tolerance: 0.17  # rad (10 deg), pregrasp and grasp
+    align_angle_tolerance: 0.26  # rad (15 deg), pregrasp and grasp
     settle_time: 0.6             # s within tolerance before the pause starts
     # pauses after each step, s
     wait_home: 1.5

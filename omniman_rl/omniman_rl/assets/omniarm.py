@@ -25,7 +25,7 @@ OMNIARM_ARM_JOINTS = [
     "palm_yaw_joint",
 ]
 
-OMNIARM_FINGER_JOINTS = ["left_finger_prismatic_joint", "right_finger_prismatic_joint"]
+OMNIARM_FINGER_JOINTS = ["gripper_prismatic_joint", "right_finger_prismatic_joint"]
 
 OMNIARM_CFG = ArticulationCfg(
     spawn=sim_utils.UrdfFileCfg(
@@ -47,7 +47,7 @@ OMNIARM_CFG = ArticulationCfg(
             "forearm_pitch_joint": -1.0,
             "wrist_pitch_joint": 0.0,
             "palm_yaw_joint": 0.0,
-            "left_finger_prismatic_joint": 0.0,
+            "gripper_prismatic_joint": 0.0,
             "right_finger_prismatic_joint": 0.0,
         },
     ),
@@ -78,7 +78,7 @@ OMNIARM_CFG = ArticulationCfg(
         # Gripper fingers. Reach holds them at 0, the lift task opens and closes them.
         # The mimic tag in the URDF is not relied on, each finger has its own drive.
         "gripper_hold": ImplicitActuatorCfg(
-            joint_names_expr=["left_finger_prismatic_joint", "right_finger_prismatic_joint"],
+            joint_names_expr=["gripper_prismatic_joint", "right_finger_prismatic_joint"],
             joint_effort_limit=10.0,
             stiffness=200.0,
             damping=10.0,

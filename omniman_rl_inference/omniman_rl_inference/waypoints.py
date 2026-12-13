@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import yaml
 
 GRASP_OFFSET = 0.02  # m, the finger pads are centred this far along the tool axis from ee_link
 
@@ -23,6 +24,16 @@ GRASP_OFFSET = 0.02  # m, the finger pads are centred this far along the tool ax
 _PITCH_X = (0.0, 0.27, 0.33, 0.36, 0.39, 0.42, 0.45, 0.60)
 _PITCH_MIN = (36.0, 36.0, 22.0, 20.0, 20.0, 20.0, 20.0, 20.0)
 _PITCH_MAX = (60.0, 60.0, 60.0, 60.0, 52.0, 44.0, 34.0, 34.0)
+
+
+def load_settings(path: str) -> dict:
+    """Read approach_settings.yaml: set the pitch table, return the waypoint and home numbers."""
+    global _PITCH_X, _PITCH_MIN, _PITCH_MAX
+    with open(path) as f:
+        data = yaml.safe_load(f)
+    w = data["waypoints"]
+    _PITCH_X, _PITCH_MIN, _PITCH_MAX = (tuple(w[k]) for k in ("pitch_x", "pitch_min", "pitch_max"))
+    return {**w, "home_ee_pose": data["robot"]["home_ee_pose"]}
 
 
 def pitch_for(x: float, fraction: float = 0.5) -> float:

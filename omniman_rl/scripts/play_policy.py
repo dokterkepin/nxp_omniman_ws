@@ -72,6 +72,8 @@ def main():
     policy = Policy(args.policy)
     env_cfg, _ = resolve_task_config(args.task, "")
     env_cfg.scene.num_envs = args.num_envs
+    if hasattr(env_cfg, "set_viewer_num_envs"):
+        env_cfg.set_viewer_num_envs(args.num_envs)  # camera next to the robots that exist
     env_cfg.observations.policy.enable_corruption = False
     with launch_simulation(env_cfg, args), torch.inference_mode():
         env = gym.make(args.task, cfg=env_cfg).unwrapped

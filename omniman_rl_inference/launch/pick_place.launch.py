@@ -1,7 +1,8 @@
 """Pick and place in steps (home, look, pregrasp, grasp, close, lift, place, release, retreat)
 with the approach policy. A: pick and place, B: stop, X: look at the cube again.
-The cube is put down 10 cm ahead of where it stood (set another spot with ~/place).
-Start joy_linux yourself when using the joystick.
+The cube is put down about 10 cm ahead of where it stood (set another spot with ~/place).
+Start joy_linux yourself when using the joystick. Policy v2:
+    policy:=approach_policy_v2.npz settings_file:=approach_settings.yaml
 """
 
 import os
@@ -10,14 +11,14 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
     share = get_package_share_directory("omniman_rl_inference")
-    policy = os.path.join(share, "models", "approach_policy.npz")
+    policy = PathJoinSubstitution([share, "models", LaunchConfiguration("policy")])
     scale = ParameterValue(LaunchConfiguration("velocity_scale"), value_type=float)
     return LaunchDescription(
         [
@@ -28,6 +29,16 @@ def generate_launch_description():
                 description="choose the place spot with a joystick (joy_linux must be running)",
             ),
             DeclareLaunchArgument("marker_id", default_value="0"),
+            DeclareLaunchArgument(
+                "policy",
+                default_value="approach_policy.npz",
+                description="file in models/: approach_policy.npz (v1) or approach_policy_v2.npz",
+            ),
+            DeclareLaunchArgument(
+                "settings_file",
+                default_value="",
+                description="empty for v1, approach_settings.yaml for v2 (its trained numbers)",
+            ),
             Node(
                 package="omniman_rl_inference",
                 executable="policy_node",
@@ -58,7 +69,10 @@ def generate_launch_description():
                 executable="pick_place_node",
                 name="pick_place",
                 output="screen",
-                parameters=[os.path.join(share, "config", "pick_place.yaml")],
+                parameters=[
+                    os.path.join(share, "config", "pick_place.yaml"),
+                    {"settings_file": LaunchConfiguration("settings_file")},
+                ],
             ),
             Node(
                 package="omniman_rl_inference",

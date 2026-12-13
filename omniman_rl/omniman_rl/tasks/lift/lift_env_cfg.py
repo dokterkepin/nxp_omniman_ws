@@ -78,13 +78,13 @@ LIFT_HOME_JOINT_POS = {
     "forearm_pitch_joint": -0.90,
     "wrist_pitch_joint": 1.50,
     "palm_yaw_joint": 0.0,
-    "left_finger_prismatic_joint": 0.019,
+    "gripper_prismatic_joint": 0.019,
     "right_finger_prismatic_joint": -0.019,
 }
 
 # finger targets: positive left / negative right moves the fingers apart
-GRIPPER_OPEN = {"left_finger_prismatic_joint": 0.019, "right_finger_prismatic_joint": -0.019}
-GRIPPER_CLOSED = {"left_finger_prismatic_joint": -0.010, "right_finger_prismatic_joint": 0.010}
+GRIPPER_OPEN = {"gripper_prismatic_joint": 0.019, "right_finger_prismatic_joint": -0.019}
+GRIPPER_CLOSED = {"gripper_prismatic_joint": -0.010, "right_finger_prismatic_joint": 0.010}
 
 
 ##
