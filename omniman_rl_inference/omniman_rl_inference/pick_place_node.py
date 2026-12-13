@@ -1,20 +1,28 @@
-"""Pick and place with the trained policies: lift the cube, carry it to a spot, release, retreat.
+"""Pick and place in steps, with a pause between them, using the approach policy.
 
-    ~/place (PointStamped)  where to put the cube (x, y; z is ignored, it goes back on the table)
-    ~/enable (SetBool)      true starts a pick and place, false aborts it
+    ~/place (PointStamped)  optional: where to put the cube (x, y), else 10 cm ahead of it
+    ~/enable (SetBool)      true starts a pick and place, false stops it
 
-Phases, each with a timeout:
-  lift     lift policy, goal lift_height above the cube              until the cube is there
-  carry    lift policy, goal place_height above the table at ~/place until the cube is there
-  release  lift policy off, gripper open
-  retreat  reach policy, gripper retreat_height straight up          until it is there
-Goals are clipped to the area the lift policy was trained on. The cube position comes from
-aruco_object_node, which follows the gripper while the cube is held.
+The approach policy (policy_node, a pose tracker trained with RL) moves the gripper to one
+waypoint at a time. This node gives the waypoints and opens and closes the gripper:
+
+  home      go to the home pose, wait
+  detect    look for the cube with the camera once (aruco_object ~/redetect), wait
+  pregrasp  behind the cube along the gripper axis, a little higher, wait
+  grasp     straight forward: the finger pads around the cube, wait
+  close     close the gripper, wait; if it closed on nothing: open, back to home, try again
+  lift      straight up, wait
+  place     the spot given with ~/place, wait
+  release   open the gripper, wait
+  retreat   straight up, done
+
+Every move is finished (position and angle within tolerance for settle_time) before the pause
+starts, and the pauses are parameters. The cube is assumed not to move between detect and close.
 """
 
 from __future__ import annotations
 
-import json
+import math
 
 import numpy as np
 import rclpy
@@ -23,172 +31,308 @@ from geometry_msgs.msg import PointStamped, PoseStamped
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.time import Time
+from sensor_msgs.msg import JointState
 from std_msgs.msg import String
-from std_srvs.srv import SetBool
+from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformListener
+
+from omniman_rl_inference import waypoints as wp
+
+MOVES = ("pregrasp", "grasp", "lift", "place", "retreat")
 
 
 class PickPlaceNode(Node):
     def __init__(self):
         super().__init__("pick_place")
-        p = self.declare_parameter
-        p("lift_policy", "/lift_policy")
-        p("reach_policy", "/reach_policy")
-        p("lift_policy_path", "")  # for the trained goal area
-        p("reach_policy_path", "")
-        p("object_topic", "/lift_policy/object")
+        self.p = {}
+
+        def p(name, default):
+            self.declare_parameter(name, default)
+            self.p[name] = self.get_parameter(name).value
+
+        p("policy", "/approach_policy")
+        p("object_topic", "/pick_place/object")
+        p("redetect_service", "/aruco_object/redetect")
+        p("joint_states_topic", "/joint_states")
         p("gripper_action", "/gripper_controller/gripper_cmd")
+        p("gripper_joint", "gripper_prismatic_joint")
         p("gripper_open", 0.019)
+        p("gripper_closed", -0.010)
+        p("gripper_effort", 1.0)
+        p("holding_band", [0.009, 0.0165])  # m, gripper opening while it holds the cube
         p("base_frame", "base_link")
         p("ee_frame", "ee_link")
-        p("lift_height", 0.06)  # m above the cube's start
-        p("place_height", 0.045)  # m above the cube's start height, released from there
-        p("retreat_height", 0.08)  # m straight up after the release
-        p("tolerance", 0.02)  # m, goal reached
-        p("settle_time", 0.5)  # s within tolerance before the next phase
-        p("release_time", 1.0)  # s for the gripper to open
-        p("phase_timeout", 20.0)  # s
+        # home pose of the arm as an ee_link pose: x y z qx qy qz qw
+        p("home_pose", [0.1861, 0.0046, 0.2607, -0.0572, 0.9134, 0.0083, 0.4029])
+        p("pregrasp_distance", 0.08)  # m behind the grasp point along the gripper axis
+        p("grasp_height_offset", 0.012)  # m above the cube centre, fingers clear the table
+        p("lift_height", 0.06)  # m straight up after closing
+        p("place_height", 0.02)  # m above the table for the release (cube centre + this)
+        p("retreat_height", 0.06)  # m straight up after the release
+        p("max_cube_x", 0.28)  # m, the place spot ahead of it must stay in reach
+        p("default_ahead", 0.10)  # m, the place spot when ~/place was not set
+        p("place_ahead", [0.07, 0.13])  # m, the place spot is this far further out than the cube
+        p("place_spread", 0.04)  # m, and at most this far to the side of it
+        p("min_cube_x", 0.22)  # m, closer to the base the arm folds into itself
+        p("max_cube_y", 0.04)  # m, either side
+        p("max_place_y", 0.08)  # m, either side
+        p("max_cube_yaw", 0.09)  # rad, the cube must stand straight (about 5 degrees)
+        p("gripper_yaw", 0.0)  # rad, the cube stands straight, so the gripper points straight
+        p("pitch_fraction", 0.5)  # 0 = flattest gripper the arm reaches here, 1 = steepest
+        p("tolerance", 0.012)  # m, a waypoint counts as reached
+        p("angle_tolerance", 0.30)  # rad, lift, place and retreat
+        p("align_tolerance", 0.006)  # m, pregrasp and grasp: the gripper must be this close
+        p("align_angle_tolerance", 0.17)  # rad (10 deg), pregrasp and grasp
+        p("settle_time", 0.6)  # s within tolerance before the pause starts
+        # pauses, s
+        p("wait_home", 1.5)
+        p("wait_detect", 3.0)
+        p("wait_pregrasp", 1.5)
+        p("wait_grasp", 1.5)
+        p("wait_close", 2.0)
+        p("wait_lift", 1.5)
+        p("wait_place", 1.5)
+        p("wait_release", 2.0)
+        p("max_tries", 3)  # grasp attempts before giving up
+        p("move_timeout", 25.0)  # s per move
 
-        def param(name):
-            return self.get_parameter(name).value
-
-        self.base_frame = param("base_frame")
-        self.ee_frame = param("ee_frame")
-        self.lift_height = float(param("lift_height"))
-        self.place_height = float(param("place_height"))
-        self.retreat_height = float(param("retreat_height"))
-        self.tolerance = float(param("tolerance"))
-        self.settle_time = float(param("settle_time"))
-        self.release_time = float(param("release_time"))
-        self.timeout = float(param("phase_timeout"))
-        self.gripper_open = float(param("gripper_open"))
-        self.lift_box = self._target_box(param("lift_policy_path"))
-        self.reach_box = self._target_box(param("reach_policy_path"))
-
+        self.base_frame, self.ee_frame = self.p["base_frame"], self.p["ee_frame"]
         self.object = None
+        self.object_yaw = 0.0
         self.place = None
+        self.gripper_pos = None
+        self.policy_state = ""
         self.phase = "idle"
         self.phase_start = None
-        self.settled_since = None
-        self.cube_start = None
-        self.goal = None
+        self.pause_start = None
+        self.reached_since = None
+        self.reached = False
+        self.tries = 0
+        self.waypoints: dict[str, tuple] = {}
+        self.goal = None  # (position, quaternion) the policy is working on
 
-        lift, reach = param("lift_policy"), param("reach_policy")
-        self.lift_target = self.create_publisher(PointStamped, f"{lift}/target", 10)
-        self.reach_target = self.create_publisher(PointStamped, f"{reach}/target", 10)
-        self.lift_enable = self.create_client(SetBool, f"{lift}/enable")
-        self.reach_enable = self.create_client(SetBool, f"{reach}/enable")
-        self.gripper = ActionClient(self, GripperCommand, param("gripper_action"))
+        policy = self.p["policy"]
+        self.target_pub = self.create_publisher(PoseStamped, f"{policy}/target", 10)
+        self.policy_enable = self.create_client(SetBool, f"{policy}/enable")
+        self.redetect = self.create_client(Trigger, self.p["redetect_service"])
+        self.gripper = ActionClient(self, GripperCommand, self.p["gripper_action"])
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-        self.create_subscription(PoseStamped, param("object_topic"), self._on_object, 10)
+        self.create_subscription(PoseStamped, self.p["object_topic"], self._on_object, 10)
         self.create_subscription(PointStamped, "~/place", self._on_place, 10)
+        self.create_subscription(JointState, self.p["joint_states_topic"], self._on_joints, 10)
+        self.create_subscription(String, f"{policy}/state", self._on_policy_state, 10)
         self.create_service(SetBool, "~/enable", self._on_enable)
         self.state_pub = self.create_publisher(String, "~/state", 10)
         self.create_timer(1.0 / 30.0, self._on_timer)
         self.get_logger().info("set ~/place, then call ~/enable true to pick and place the cube")
 
-    @staticmethod
-    def _target_box(path: str):
-        if not path:
-            return None
-        spec = json.loads(str(np.load(path)["spec"]))
-        target = spec["inputs"]["target"]
-        return np.array(target["min"]), np.array(target["max"])
-
     # -- inputs ---------------------------------------------------------------------------
 
     def _on_object(self, msg: PoseStamped):
-        p = msg.pose.position
+        p, q = msg.pose.position, msg.pose.orientation
         self.object = np.array([p.x, p.y, p.z])
+        self.object_yaw = wp.yaw_of_quat((q.x, q.y, q.z, q.w))
 
     def _on_place(self, msg: PointStamped):
         if msg.header.frame_id and msg.header.frame_id != self.base_frame:
             self.get_logger().warn(f"place must be in {self.base_frame}")
             return
-        self.place = np.array([msg.point.x, msg.point.y, msg.point.z])
-        self.get_logger().info(f"place spot {np.round(self.place[:2], 3).tolist()}")
-        if self.phase in ("lift", "carry"):
-            self._send_carry_goal(publish=self.phase == "carry")
+        if not (0.28 <= msg.point.x <= 0.44 and abs(msg.point.y) <= self.p["max_place_y"]):
+            self.get_logger().warn(
+                f"place spot x {msg.point.x:.2f} y {msg.point.y:+.2f} is outside the trained area "
+                f"(x 0.28 to 0.44, y within {self.p['max_place_y']}), ignored"
+            )
+            return
+        self.place = np.array([msg.point.x, msg.point.y])
+        self.get_logger().info(f"place spot {np.round(self.place, 3).tolist()}")
+
+    def _on_joints(self, msg: JointState):
+        name = self.p["gripper_joint"]
+        if name in msg.name:
+            self.gripper_pos = msg.position[msg.name.index(name)]
+
+    def _on_policy_state(self, msg: String):
+        self.policy_state = msg.data
 
     def _on_enable(self, request: SetBool.Request, response: SetBool.Response):
         if not request.data:
-            self._abort("stopped")
+            self._finish("stopped")
             response.success, response.message = True, "stopped, the arm holds its position"
             return response
         if self.phase != "idle":
             response.success, response.message = True, f"already running ({self.phase})"
             return response
-        if self.object is None or self.place is None:
-            response.success = False
-            response.message = "need the cube (ArUco marker) and a place spot first"
-            return response
-        self.cube_start = self.object.copy()
-        self.goal = self._clip(self.cube_start + [0.0, 0.0, self.lift_height], self.lift_box)
-        self._publish(self.lift_target, self.goal)
-        self._call(self.lift_enable, True)
-        self._set_phase("lift")
-        response.success, response.message = True, "picking the cube"
+        self.tries = 1
+        self._set_phase("home")
+        response.success, response.message = True, "starting: going to the home pose"
         return response
 
     # -- helpers --------------------------------------------------------------------------
 
-    @staticmethod
-    def _clip(point, box):
-        point = np.asarray(point, dtype=float)
-        return point if box is None else np.clip(point, box[0], box[1])
-
-    def _publish(self, publisher, point):
-        msg = PointStamped()
-        msg.header.frame_id = self.base_frame
-        msg.header.stamp = self.get_clock().now().to_msg()
-        msg.point.x, msg.point.y, msg.point.z = (float(v) for v in point)
-        publisher.publish(msg)
-
-    def _call(self, client, value: bool):
-        if not client.service_is_ready():
-            self.get_logger().error(f"{client.srv_name} is not available")
-            return
-        client.call_async(SetBool.Request(data=value))
-
-    def _set_phase(self, phase: str):
-        self.get_logger().info(f"phase: {phase}")
-        self.phase = phase
-        self.phase_start = self.get_clock().now()
-        self.settled_since = None
-
     def _elapsed(self, since) -> float:
         return (self.get_clock().now() - since).nanoseconds * 1e-9
 
-    def _settled(self, position) -> bool:
-        """position within tolerance of the goal for settle_time."""
-        if position is None or np.linalg.norm(position - self.goal) > self.tolerance:
-            self.settled_since = None
-            return False
-        if self.settled_since is None:
-            self.settled_since = self.get_clock().now()
-        return self._elapsed(self.settled_since) >= self.settle_time
+    def _set_phase(self, phase: str):
+        extra = f" (try {self.tries})" if phase == "home" else ""
+        self.get_logger().info(f"phase: {phase}{extra}")
+        self.phase = phase
+        self.phase_start = self.get_clock().now()
+        self.reached_since = None
+        self.reached = False
+        if phase == "home":
+            self._send_gripper(self.p["gripper_open"])
+            home = np.array(self.p["home_pose"], dtype=float)
+            self._publish_goal(home[:3], home[3:])
+            self.policy_state = ""
+            self._call(self.policy_enable, SetBool.Request(data=True))
+        elif phase == "detect":
+            self._call(self.redetect, Trigger.Request())
+        elif phase in MOVES:
+            position, quat = self.waypoints[phase]
+            self._publish_goal(position, quat)
+        elif phase == "close":
+            self._send_gripper(self.p["gripper_closed"])
+        elif phase == "release":
+            self._send_gripper(self.p["gripper_open"])
 
-    def _ee_position(self):
+    def _publish_goal(self, position, quat):
+        self.goal = (np.asarray(position, float), np.asarray(quat, float))
+        msg = PoseStamped()
+        msg.header.frame_id = self.base_frame
+        msg.header.stamp = self.get_clock().now().to_msg()
+        pos = msg.pose.position
+        pos.x, pos.y, pos.z = (float(v) for v in position)
+        q = msg.pose.orientation
+        q.x, q.y, q.z, q.w = (float(v) for v in quat)
+        self.target_pub.publish(msg)
+
+    def _call(self, client, request):
+        if not client.service_is_ready():
+            self.get_logger().error(f"{client.srv_name} is not available")
+            return
+        client.call_async(request)
+
+    def _send_gripper(self, position: float):
+        if not self.gripper.server_is_ready():
+            self.get_logger().error("gripper action server is not available")
+            return
+        goal = GripperCommand.Goal()
+        goal.command.position = float(position)
+        goal.command.max_effort = float(self.p["gripper_effort"])
+        self.gripper.send_goal_async(goal)
+
+    def _ee_pose(self):
         try:
             t = self.tf_buffer.lookup_transform(self.base_frame, self.ee_frame, Time())
         except Exception:  # tf2 raises several exception types
             return None
-        tr = t.transform.translation
-        return np.array([tr.x, tr.y, tr.z])
+        tr, r = t.transform.translation, t.transform.rotation
+        return np.array([tr.x, tr.y, tr.z]), np.array([r.x, r.y, r.z, r.w])
 
-    def _send_carry_goal(self, publish: bool = True):
-        place = [self.place[0], self.place[1], self.cube_start[2] + self.place_height]
-        self.goal = self._clip(place, self.lift_box)
-        if publish:
-            self._publish(self.lift_target, self.goal)
+    def _at_goal(self) -> bool:
+        """The gripper has been at the goal for settle_time."""
+        pose = self._ee_pose()
+        ok = False
+        if pose is not None and self.goal is not None:
+            careful = self.phase in ("pregrasp", "grasp")  # the cube has 4 mm of room per side
+            tol = self.p["align_tolerance"] if careful else self.p["tolerance"]
+            angle_tol = self.p["align_angle_tolerance"] if careful else self.p["angle_tolerance"]
+            ok = (
+                np.linalg.norm(pose[0] - self.goal[0]) <= tol
+                and wp.angle_between(pose[1], self.goal[1]) <= angle_tol
+            )
+        if not ok:
+            self.reached_since = None
+            return False
+        if self.reached_since is None:
+            self.reached_since = self.get_clock().now()
+        return self._elapsed(self.reached_since) >= self.p["settle_time"]
+
+    def _error_text(self) -> str:
+        pose = self._ee_pose()
+        if pose is None or self.goal is None:
+            return "no ee pose"
+        err = pose[0] - self.goal[0]
+        angle = math.degrees(wp.angle_between(pose[1], self.goal[1]))
+        mm = np.round(err * 1000).astype(int).tolist()
+        return f"position error {mm} mm, angle error {angle:.1f} deg"
+
+    def _holding(self) -> bool:
+        low, high = self.p["holding_band"]
+        return self.gripper_pos is not None and low < self.gripper_pos < high
+
+    def _plan(self):
+        """Waypoints from the cube position, once, after the camera has looked."""
+        cube = self.object.copy()
+        grasp_point = cube + [0.0, 0.0, self.p["grasp_height_offset"]]
+        pitch = wp.pitch_for(cube[0], self.p["pitch_fraction"])
+        yaw = float(self.p["gripper_yaw"])
+        up = np.array([0.0, 0.0, 1.0])
+        back = self.p["pregrasp_distance"] * wp.pregrasp_scale(cube[0])
+        # without ~/place the cube is put down straight ahead of where it stood
+        ahead = [self.p["default_ahead"], 0.0]
+        place_xy = self.place if self.place is not None else cube[:2] + ahead
+        place_point = np.array([place_xy[0], place_xy[1], cube[2] + self.p["place_height"]])
+        place_pitch = wp.pitch_for(place_point[0], self.p["pitch_fraction"])
+        self.waypoints = {
+            "pregrasp": wp.waypoint(grasp_point, pitch, yaw, back=back),
+            "grasp": wp.waypoint(grasp_point, pitch, yaw),
+            "lift": wp.waypoint(grasp_point + up * self.p["lift_height"], pitch, yaw),
+            "place": wp.waypoint(place_point, place_pitch, yaw),
+            "retreat": wp.waypoint(
+                place_point + up * self.p["retreat_height"], place_pitch, yaw
+            ),
+        }
+        self.get_logger().info(
+            f"cube {np.round(cube, 3).tolist()}, gripper yaw {math.degrees(yaw):.0f} deg, "
+            f"pitch {math.degrees(pitch):.0f} deg"
+        )
+
+    def _cube_problem(self) -> str:
+        """Why this cube cannot be picked, or an empty string."""
+        x, y = float(self.object[0]), float(self.object[1])
+        yaw = wp.wrap_cube_yaw(self.object_yaw)
+        if x < self.p["min_cube_x"]:
+            return f"the cube is too close to the base (x {x:.2f} m, min {self.p['min_cube_x']} m)"
+        if x > self.p["max_cube_x"]:
+            return f"the cube is too far away (x {x:.2f} m, max {self.p['max_cube_x']} m)"
+        if self.place is not None:
+            ahead = float(self.place[0]) - x
+            low, high = self.p["place_ahead"]
+            side = float(self.place[1]) - y
+            if not (low <= ahead <= high) or abs(side) > self.p["place_spread"]:
+                return (
+                    f"the place spot must be {low} to {high} m further out than the cube and "
+                    f"within {self.p['place_spread']} m sideways (the open fingers would hit "
+                    f"the cube beside it); now {ahead:+.2f} m ahead, {side:+.2f} m sideways"
+                )
+        if abs(y) > self.p["max_cube_y"]:
+            return f"the cube is too far to the side (y {y:+.2f} m, max {self.p['max_cube_y']} m)"
+        if abs(yaw) > self.p["max_cube_yaw"]:
+            return f"the cube is turned {math.degrees(yaw):+.0f} degrees: please set it straight"
+        return ""
 
     def _abort(self, reason: str):
-        if self.phase != "idle":
+        """Stop without trying again: another attempt would not change anything."""
+        self.get_logger().error(f"not picking: {reason}")
+        self._send_gripper(self.p["gripper_open"])
+        self._finish("stopped")
+
+    def _finish(self, reason: str):
+        if self.phase != "idle" and reason != "done":
             self.get_logger().warn(f"pick and place {reason} in phase {self.phase}")
-        self._call(self.lift_enable, False)
-        self._call(self.reach_enable, False)
-        self._set_phase("idle")
+        self._call(self.policy_enable, SetBool.Request(data=False))
+        self.phase = "idle"
+
+    def _fail(self, reason: str):
+        self.get_logger().warn(f"{self.phase} failed: {reason}")
+        if self.tries >= int(self.p["max_tries"]):
+            self._send_gripper(self.p["gripper_open"])
+            self._finish(f"gave up after {self.tries} tries")
+            return
+        self.tries += 1
+        self._set_phase("home")  # open the gripper, go home, look again, try again
 
     # -- sequence -------------------------------------------------------------------------
 
@@ -196,33 +340,62 @@ class PickPlaceNode(Node):
         self.state_pub.publish(String(data=self.phase))
         if self.phase == "idle":
             return
-        if self._elapsed(self.phase_start) > self.timeout:
-            self._abort("timed out")
+        t = self._elapsed(self.phase_start)
+        if self.phase in MOVES and not self.reached and t > self.p["move_timeout"]:
+            self._fail(f"did not reach the waypoint in time ({self._error_text()})")
             return
-        if self.phase == "lift" and self._settled(self.object):
-            self._send_carry_goal()
-            self._set_phase("carry")
-        elif self.phase == "carry" and self._settled(self.object):
-            self._call(self.lift_enable, False)
-            goal = GripperCommand.Goal()
-            goal.command.position = self.gripper_open
-            self.gripper.send_goal_async(goal)
+
+        if self.phase == "home":
+            if self.policy_state == "running" and t > 1.0 and self._at_goal():
+                if self._elapsed(self.reached_since) >= self.p["wait_home"]:
+                    self._set_phase("detect")
+            elif t > 3 * self.p["move_timeout"]:
+                self._fail("the arm did not reach the home pose")
+        elif self.phase == "detect":
+            if t >= self.p["wait_detect"]:
+                if self.object is None:
+                    self._fail("no cube position")
+                    return
+                problem = self._cube_problem()
+                if problem:
+                    self._abort(problem)
+                    return
+                self._plan()
+                self._set_phase("pregrasp")
+        elif self.phase in MOVES:
+            if not self.reached and self._at_goal():
+                self.reached = True
+                self.pause_start = self.get_clock().now()
+                self.get_logger().info(f"{self.phase}: reached")
+            if self.reached and self._elapsed(self.pause_start) >= self.p.get(
+                f"wait_{self.phase}", 0.0
+            ):
+                self._after_move()
+        elif self.phase == "close":
+            if t >= self.p["wait_close"]:
+                if self._holding():
+                    self._set_phase("lift")
+                else:
+                    self._fail(f"the gripper closed on nothing ({self.gripper_pos})")
+        elif self.phase == "release":
+            if t >= self.p["wait_release"]:
+                self._set_phase("retreat")
+
+    def _after_move(self):
+        if self.phase == "pregrasp":
+            self._set_phase("grasp")
+        elif self.phase == "grasp":
+            self._set_phase("close")
+        elif self.phase == "lift":
+            if self._holding():
+                self._set_phase("place")
+            else:
+                self._fail("the cube is not in the gripper")
+        elif self.phase == "place":
             self._set_phase("release")
-        elif self.phase == "release" and self._elapsed(self.phase_start) >= self.release_time:
-            ee = self._ee_position()
-            if ee is None:
-                self._abort(f"cannot find {self.ee_frame}")
-                return
-            self.goal = self._clip(ee + [0.0, 0.0, self.retreat_height], self.reach_box)
-            self._publish(self.reach_target, self.goal)
-            self._call(self.reach_enable, True)
-            self._set_phase("retreat")
-        elif self.phase == "retreat" and (
-            self._settled(self._ee_position()) or self._elapsed(self.phase_start) > 5.0
-        ):
-            self._call(self.reach_enable, False)
+        elif self.phase == "retreat":
             self.get_logger().info("pick and place done")
-            self._set_phase("idle")
+            self._finish("done")
 
 
 def main():

@@ -78,8 +78,9 @@ class PolicyNode(Node):
             "gripper_min_interval", 0.3
         )  # s between gripper changes, the gripper is slower than 30 Hz
         # safety: stop by itself when the arm does not follow or the gripper keeps flipping
-        p("max_tracking_error", 0.6)  # rad between the command and the measured joint
-        p("max_gripper_flips", 6)  # changes within gripper_flip_window
+        # optional safety stops, 0 = off (the default): no limit on the policy
+        p("max_tracking_error", 0.0)  # rad between the command and the measured joint
+        p("max_gripper_flips", 0)  # changes within gripper_flip_window
         p("gripper_flip_window", 8.0)  # s
         p("joint_aliases", [""])
         p("base_frame", "base_link")
@@ -129,7 +130,7 @@ class PolicyNode(Node):
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.create_subscription(JointState, param("joint_states_topic"), self._on_joints, 10)
         for name, info in self.policy.inputs.items():
-            msg_type = PoseStamped if info.get("yaw") else PointStamped
+            msg_type = PoseStamped if info.get("yaw") or info.get("pose") else PointStamped
             self.create_subscription(
                 msg_type, f"~/{name}", lambda m, n=name: self._on_input(n, m), 10
             )
@@ -142,7 +143,7 @@ class PolicyNode(Node):
         self.create_timer(self.policy.control_dt, self._on_timer)
 
         inputs = ", ".join(
-            f"~/{n} ({'PoseStamped' if i.get('yaw') else 'PointStamped'})"
+            f"~/{n} ({'PoseStamped' if i.get('yaw') or i.get('pose') else 'PointStamped'})"
             for n, i in self.policy.inputs.items()
         )
         self.get_logger().info(
@@ -192,7 +193,10 @@ class PolicyNode(Node):
             return
         if isinstance(msg, PoseStamped):
             p = msg.pose.position
-            value = Input(np.array([p.x, p.y, p.z]), yaw_of(msg.pose.orientation))
+            o = msg.pose.orientation
+            value = Input(
+                np.array([p.x, p.y, p.z]), yaw_of(o), np.array([o.x, o.y, o.z, o.w])
+            )
         else:
             value = Input(np.array([msg.point.x, msg.point.y, msg.point.z]))
         info = self.policy.inputs[name]
@@ -270,7 +274,7 @@ class PolicyNode(Node):
             self._start_policy()
         if self.last_targets is not None:
             error = max(abs(t - self.q[j]) for t, j in zip(self.last_targets, self.arm_joints))
-            if error > self.max_tracking_error:
+            if self.max_tracking_error > 0 and error > self.max_tracking_error:
                 self.get_logger().error(
                     f"stopped: a joint is {error:.2f} rad away from its command "
                     f"(limit {self.max_tracking_error}). Is the arm blocked or too slow?"
@@ -316,7 +320,7 @@ class PolicyNode(Node):
         self.gripper_stamp = self.get_clock().now()
         self.flip_times = [t for t in self.flip_times if self._age(t) < self.flip_window]
         self.flip_times.append(self.gripper_stamp)
-        if len(self.flip_times) > self.max_flips:
+        if self.max_flips > 0 and len(self.flip_times) > self.max_flips:
             self.get_logger().error(
                 f"stopped: the gripper changed {len(self.flip_times)} times in "
                 f"{self.flip_window:.0f} s, the policy is not holding the cube"

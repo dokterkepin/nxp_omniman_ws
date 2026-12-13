@@ -8,7 +8,7 @@ order, which observation terms the policy reads and which action terms it writes
     joint_vel      qd                    binary_joint_position      a < 0 -> close, else open
     position       x y z of an input
     yaw_mod90      sin/cos(4 yaw) of an input
-    pose_command   x y z of an input + fixed quaternion
+    pose_command   x y z of an input + its quaternion (fixed, or given with the input)
     last_action    network output of the previous step, optionally clipped
 
 Inputs are the points the robot side provides, by name (for example "target" and "object"), in
@@ -25,10 +25,12 @@ import numpy as np
 
 @dataclass
 class Input:
-    """A point given to the policy, in the base frame. yaw is only needed by yaw_mod90 terms."""
+    """A point given to the policy, in the base frame. yaw is only needed by yaw_mod90 terms,
+    quat (x, y, z, w) only by pose_command terms whose goal orientation changes."""
 
     position: np.ndarray
     yaw: float = 0.0
+    quat: np.ndarray | None = None
 
 
 @dataclass
@@ -131,7 +133,9 @@ class PolicyRunner:
                 yaw = inputs[term["input"]].yaw
                 parts.append([np.sin(4.0 * yaw), np.cos(4.0 * yaw)])
             elif kind == "pose_command":
-                parts.append(np.concatenate([inputs[term["input"]].position, term["quat"]]))
+                goal = inputs[term["input"]]
+                quat = goal.quat if goal.quat is not None else term["quat"]
+                parts.append(np.concatenate([goal.position, quat]))
             elif kind == "last_action":
                 clip = term.get("clip")
                 parts.append(

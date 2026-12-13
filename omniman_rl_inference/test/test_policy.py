@@ -19,7 +19,8 @@ def test_policy_runs(path):
     for name, info in policy.inputs.items():
         low = np.array(info.get("min", [0.25, 0.0, 0.2]))
         high = np.array(info.get("max", [0.25, 0.0, 0.2]))
-        inputs[name] = Input((low + high) / 2.0, yaw=0.1)
+        quat = np.array([0.0, 0.7071, 0.0, 0.7071]) if info.get("pose") else None
+        inputs[name] = Input((low + high) / 2.0, yaw=0.1, quat=quat)
     runner = PolicyRunner(policy, velocity_scale=0.5)
     runner.reset(q)
     max_step = (

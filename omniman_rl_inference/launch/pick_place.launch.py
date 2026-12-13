@@ -1,6 +1,6 @@
-"""Pick and place: the lift policy picks the cube and carries it to the place spot chosen with the
-joystick marker, then the gripper opens and the reach policy moves the gripper up.
-
+"""Pick and place in steps (home, look, pregrasp, grasp, close, lift, place, release, retreat)
+with the approach policy. A: pick and place, B: stop, X: look at the cube again.
+The cube is put down 10 cm ahead of where it stood (set another spot with ~/place).
 Start joy_linux yourself when using the joystick.
 """
 
@@ -17,8 +17,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
     share = get_package_share_directory("omniman_rl_inference")
-    lift = os.path.join(share, "models", "lift_policy.npz")
-    reach = os.path.join(share, "models", "reach_policy.npz")
+    policy = os.path.join(share, "models", "approach_policy.npz")
     scale = ParameterValue(LaunchConfiguration("velocity_scale"), value_type=float)
     return LaunchDescription(
         [
@@ -32,21 +31,11 @@ def generate_launch_description():
             Node(
                 package="omniman_rl_inference",
                 executable="policy_node",
-                name="lift_policy",
+                name="approach_policy",
                 output="screen",
                 parameters=[
-                    os.path.join(share, "config", "lift.yaml"),
-                    {"policy_path": lift, "velocity_scale": scale},
-                ],
-            ),
-            Node(
-                package="omniman_rl_inference",
-                executable="policy_node",
-                name="reach_policy",
-                output="screen",
-                parameters=[
-                    os.path.join(share, "config", "reach.yaml"),
-                    {"policy_path": reach, "velocity_scale": scale},
+                    os.path.join(share, "config", "approach.yaml"),
+                    {"policy_path": policy, "velocity_scale": scale},
                 ],
             ),
             Node(
@@ -57,9 +46,10 @@ def generate_launch_description():
                 parameters=[
                     os.path.join(share, "config", "aruco_object.yaml"),
                     {
+                        "object_topic": "/pick_place/object",
                         "marker_id": ParameterValue(
                             LaunchConfiguration("marker_id"), value_type=int
-                        )
+                        ),
                     },
                 ],
             ),
@@ -68,10 +58,7 @@ def generate_launch_description():
                 executable="pick_place_node",
                 name="pick_place",
                 output="screen",
-                parameters=[
-                    os.path.join(share, "config", "pick_place.yaml"),
-                    {"lift_policy_path": lift, "reach_policy_path": reach},
-                ],
+                parameters=[os.path.join(share, "config", "pick_place.yaml")],
             ),
             Node(
                 package="omniman_rl_inference",
@@ -81,8 +68,8 @@ def generate_launch_description():
                 parameters=[
                     os.path.join(share, "config", "joystick.yaml"),
                     {
-                        "policy_path": lift,
-                        "target_topic": "/pick_place/place",
+                        "policy_path": policy,
+                        "target_topic": "/pick_place/unused",
                         "enable_service": "/pick_place/enable",
                         "redetect_service": "/aruco_object/redetect",
                     },

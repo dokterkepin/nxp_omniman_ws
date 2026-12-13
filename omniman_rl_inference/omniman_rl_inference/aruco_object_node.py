@@ -10,8 +10,7 @@ is right above or around the cube. Then:
   * otherwise: the cube has not moved, its last pose is kept.
 The camera is only needed once: after `samples` detections the position is locked and later
 detections are ignored (latch). Call ~/redetect to look again, e.g. after moving the cube.
-The cube is also drawn in RViz on /reach_target_marker (blue seen, teal locked, yellow hidden,
-purple held).
+Nothing is drawn in RViz.
 """
 
 from collections import deque
@@ -27,7 +26,6 @@ from rclpy.time import Time
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
-from visualization_msgs.msg import Marker, MarkerArray
 
 
 def quat_to_matrix(q) -> np.ndarray:
@@ -77,7 +75,6 @@ class ArucoObjectNode(Node):
 
         self.marker_id = int(param("marker_id"))
         self.half = float(param("cube_size")) / 2.0
-        self.cube_size = float(param("cube_size"))
         self.lost_after = float(param("lost_after"))
         self.base_frame = param("base_frame")
         self.grasp_frame = param("grasp_frame")
@@ -105,7 +102,6 @@ class ArucoObjectNode(Node):
         self.create_subscription(JointState, param("joint_states_topic"), self._on_joints, 10)
         self.create_service(Trigger, "~/redetect", self._on_redetect)
         self.pub = self.create_publisher(PoseStamped, param("object_topic"), 10)
-        self.marker_pub = self.create_publisher(MarkerArray, "/reach_target_marker", 10)
         self.create_timer(1.0 / float(param("rate")), self._on_timer)
         self.get_logger().info(f"waiting for ArUco marker id {self.marker_id} on the cube")
 
@@ -225,28 +221,11 @@ class ArucoObjectNode(Node):
         o = out.pose.orientation
         o.x, o.y, o.z, o.w = (float(v) for v in q)
         self.pub.publish(out)
-        self.marker_pub.publish(MarkerArray(markers=[self._cube_marker(out)]))
 
     def _age(self, stamp) -> float:
         if stamp is None:
             return float("inf")
         return (self.get_clock().now() - stamp).nanoseconds * 1e-9
-
-    def _cube_marker(self, pose: PoseStamped) -> Marker:
-        m = Marker()
-        m.header = pose.header
-        m.ns, m.id, m.type, m.action = self.get_name(), 0, Marker.CUBE, Marker.ADD
-        m.pose = pose.pose
-        m.scale.x = m.scale.y = m.scale.z = self.cube_size
-        color = {
-            "seen": (0.1, 0.5, 0.9),
-            "locked": (0.1, 0.7, 0.7),
-            "hidden": (0.9, 0.8, 0.1),
-            "held": (0.7, 0.2, 0.9),
-        }
-        m.color.r, m.color.g, m.color.b = color[self.mode]
-        m.color.a = 0.8
-        return m
 
 
 def main():
