@@ -31,7 +31,9 @@ from omniman_rl_inference.policy import Input, Policy, PolicyRunner  # noqa: E40
 
 parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 parser.add_argument("policy", help="exported policy, for example reach_policy.npz")
-parser.add_argument("--task", required=True, help="Omniarm-Reach-v0 or Omniarm-Lift-v0")
+parser.add_argument(
+    "--task", required=True, help="Omniarm-Reach-v0, Omniarm-Lift-v0 or Omniarm-Approach-v0"
+)
 parser.add_argument("--num_envs", type=int, default=16)
 add_launcher_args(parser)
 args = parser.parse_args()
@@ -58,7 +60,11 @@ def robot_side_state(env, i):
         )
         inputs["object"] = Input(p[0].cpu().numpy(), float(yaw_from_quat_xyzw(quat)[0]))
     for name in env.command_manager.active_terms:
-        inputs["target"] = Input(env.command_manager.get_command(name)[i, :3].cpu().numpy())
+        command = env.command_manager.get_command(name)[i].cpu().numpy()
+        if len(command) >= 7:  # a pose goal: position and orientation
+            inputs["target"] = Input(command[:3], quat=command[3:7])
+        else:
+            inputs["target"] = Input(command[:3])
     return q, qd, inputs
 
 

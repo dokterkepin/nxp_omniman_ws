@@ -95,15 +95,20 @@ def build_spec(env, task: str) -> dict:
         elif func is mdp.generated_commands:
             command = env.command_manager.get_term(cfg.params["command_name"])
             r = command.cfg.ranges
-            if any(v != (0.0, 0.0) for v in (r.roll, r.pitch, r.yaw)):
-                raise SystemExit("only position goals are supported (fixed orientation)")
-            quat = command.command[0, 3:7].cpu().numpy()
-            term = {"type": "pose_command", "input": "target", "quat": quat.tolist()}
-            inputs["target"] = {
-                "yaw": False,
+            box = {
                 "min": [r.pos_x[0], r.pos_y[0], r.pos_z[0]],
                 "max": [r.pos_x[1], r.pos_y[1], r.pos_z[1]],
             }
+            if getattr(command, "varies_orientation", False):
+                # a pose goal: the robot side gives position and orientation
+                term = {"type": "pose_command", "input": "target"}
+                inputs["target"] = {"yaw": False, "pose": True, **box}
+            else:
+                if any(v != (0.0, 0.0) for v in (r.roll, r.pitch, r.yaw)):
+                    raise SystemExit("this orientation goal is not supported")
+                quat = command.command[0, 3:7].cpu().numpy()
+                term = {"type": "pose_command", "input": "target", "quat": quat.tolist()}
+                inputs["target"] = {"yaw": False, **box}
         elif func is mdp.last_action:
             term = {"type": "last_action"}
         elif func is omni_mdp.last_action_clipped:
@@ -174,7 +179,8 @@ def robot_side_state(env, i: int):
         )
         inputs["object"] = Input(p[0].cpu().numpy(), float(yaw_from_quat_xyzw(quat)[0]))
     for name in env.command_manager.active_terms:
-        inputs["target"] = Input(env.command_manager.get_command(name)[i, :3].cpu().numpy())
+        command = env.command_manager.get_command(name)[i].cpu().numpy()
+        inputs["target"] = Input(command[:3], quat=command[3:7])
     return q, qd, inputs
 
 

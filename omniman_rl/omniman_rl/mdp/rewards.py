@@ -120,3 +120,114 @@ def action_out_of_range(env: ManagerBasedRLEnv, limit: float = 1.0) -> torch.Ten
     """Squared amount by which the raw actions exceed [-limit, limit], summed over actions."""
     excess = (env.action_manager.action.abs() - limit).clamp(min=0.0)
     return torch.sum(excess * excess, dim=1)
+
+
+def _cube_start(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    return env.command_manager.get_term(command_name).cube_start
+
+
+def object_displacement(
+    env: ManagerBasedRLEnv,
+    command_name: str = "ee_pose",
+    object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
+) -> torch.Tensor:
+    """How far the cube has moved on the table since the episode began (metres, sideways)."""
+    obj = env.scene[object_cfg.name]
+    pos = obj.data.root_pos_w.torch - env.scene.env_origins
+    return torch.norm(pos[:, :2] - _cube_start(env, command_name)[:, :2], dim=1)
+
+
+def object_pushed_penalty(
+    env: ManagerBasedRLEnv, tolerance: float = 0.003, command_name: str = "ee_pose"
+) -> torch.Tensor:
+    """Grows with every centimetre the cube is pushed away; the first millimetres are free."""
+    return (object_displacement(env, command_name) - tolerance).clamp(min=0.0)
+
+
+def object_pushed(
+    env: ManagerBasedRLEnv, threshold: float = 0.04, command_name: str = "ee_pose"
+) -> torch.Tensor:
+    """Termination: the cube was pushed away."""
+    return object_displacement(env, command_name) > threshold
+
+
+def orientation_angle_error(
+    env: ManagerBasedRLEnv, command_name: str, asset_cfg: SceneEntityCfg
+) -> torch.Tensor:
+    """Angle (rad) between the body and the commanded orientation: a steady slope."""
+    from isaaclab.envs.mdp import orientation_command_error
+
+    return orientation_command_error(env, command_name, asset_cfg)
+
+
+def orientation_tracking_tanh(
+    env: ManagerBasedRLEnv, std: float, command_name: str, asset_cfg: SceneEntityCfg
+) -> torch.Tensor:
+    """1 when the body has the commanded orientation, falling off with the angle error (rad)."""
+    from isaaclab.envs.mdp import orientation_command_error
+
+    return 1.0 - torch.tanh(orientation_command_error(env, command_name, asset_cfg) / std)
+
+
+def pose_hold(
+    env: ManagerBasedRLEnv,
+    std: float,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    joint_cfg: SceneEntityCfg,
+) -> torch.Tensor:
+    """Reward being at the goal and standing still there (the robot waits at every waypoint)."""
+    from isaaclab.envs.mdp import position_command_error
+
+    robot = env.scene[joint_cfg.name]
+    speed = torch.norm(robot.data.joint_vel.torch[:, joint_cfg.joint_ids], dim=1)
+    at_goal = 1.0 - torch.tanh(position_command_error(env, command_name, asset_cfg) / std)
+    return at_goal * torch.exp(-speed / 0.1)
+
+
+_GRIPPER_POINTS: dict = {}
+
+
+def gripper_table_clearance(
+    env: ManagerBasedRLEnv,
+    table_cfg: SceneEntityCfg = SceneEntityCfg("table"),
+    robot_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Height of the lowest point of the fingers, palm and wrist above the table top (m).
+
+    Negative means a part is inside the table. Shape (num_envs,).
+    """
+    from isaaclab.utils.math import quat_apply
+
+    from .gripper_points import POINTS
+
+    robot = env.scene[robot_cfg.name]
+    if "ids" not in _GRIPPER_POINTS:
+        ids = [robot.body_names.index(name) for name in POINTS]
+        counts = [len(p) for p in POINTS.values()]
+        _GRIPPER_POINTS["ids"] = torch.tensor(ids, device=env.device)
+        _GRIPPER_POINTS["counts"] = counts
+        _GRIPPER_POINTS["points"] = [
+            torch.as_tensor(p, dtype=torch.float32, device=env.device) for p in POINTS.values()
+        ]
+    pos = robot.data.body_pos_w.torch
+    quat = robot.data.body_quat_w.torch
+    lowest = []
+    for i, pts in zip(_GRIPPER_POINTS["ids"].tolist(), _GRIPPER_POINTS["points"]):
+        n = pos.shape[0]
+        q = quat[:, i].unsqueeze(1).expand(n, len(pts), 4).reshape(-1, 4)
+        p = pts.unsqueeze(0).expand(n, len(pts), 3).reshape(-1, 3)
+        world = quat_apply(q, p).reshape(n, len(pts), 3) + pos[:, i].unsqueeze(1)
+        lowest.append(world[..., 2].min(dim=1).values)
+    z = torch.stack(lowest, dim=1).min(dim=1).values
+    return z - env.scene.env_origins[:, 2] - table_top_height(env, table_cfg)
+
+
+def table_touch_penalty(env: ManagerBasedRLEnv, margin: float = 0.002) -> torch.Tensor:
+    """Grows with every millimetre the gripper is closer to the table than `margin`."""
+    return (margin - gripper_table_clearance(env)).clamp(min=0.0)
+
+
+def table_pressed(env: ManagerBasedRLEnv, depth: float = 0.008) -> torch.Tensor:
+    """Termination: the gripper is pushed `depth` into the table."""
+    return gripper_table_clearance(env) < -depth

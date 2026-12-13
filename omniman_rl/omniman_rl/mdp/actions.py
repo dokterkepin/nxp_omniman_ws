@@ -41,6 +41,12 @@ class IntegratedJointPositionAction(JointAction):
         self._lag_range = cfg.lag_range
         self._step_dt = env.step_dt
         self._sample_lag(slice(None))
+        # joints the policy does not control, held at a fixed position (the open gripper)
+        hold_ids, _ = self._asset.find_joints(cfg.hold_joints, preserve_order=True, as_proxy=True)
+        self._hold_ids = hold_ids.torch  # a tensor that lives as long as the action term
+        self._hold_target = torch.tensor(
+            [cfg.hold_positions], dtype=torch.float32, device=env.device
+        ).repeat(env.num_envs, 1)
 
     def process_actions(self, actions: torch.Tensor):
         # called once per environment step, so the target moves once per step
@@ -60,6 +66,10 @@ class IntegratedJointPositionAction(JointAction):
         self._asset.set_joint_position_target_index(
             target=self._applied, joint_ids=self._joint_ids
         )
+        if len(self._hold_ids) > 0:
+            self._asset.set_joint_position_target_index(
+                target=self._hold_target, joint_ids=self._hold_ids
+            )
 
     def _sample_lag(self, env_ids):
         low, high = self._lag_range
@@ -88,3 +98,8 @@ class IntegratedJointPositionActionCfg(JointActionCfg):
     lag_range: tuple[float, float] = (0.0, 0.0)
     """Time constant in s of the lag between the target and what the actuators get, drawn per
     environment at every reset. (0, 0) means no extra lag."""
+
+    hold_joints: list[str] = []
+    """Joints held at hold_positions all the time (not controlled by the policy)."""
+
+    hold_positions: list[float] = []
