@@ -37,7 +37,6 @@ class CubeReading(CommandTerm):
         self.yaw_seen = torch.zeros(n, device=self.device)
         self.hold_count = torch.zeros(n, dtype=torch.long, device=self.device)
         self.finished = torch.zeros(n, dtype=torch.bool, device=self.device)
-        self.lifted_once = torch.zeros(n, dtype=torch.bool, device=self.device)  # held and lifted
         self.metrics["held_for_hold_time"] = torch.zeros(n, device=self.device)
 
     @property
@@ -65,7 +64,6 @@ class CubeReading(CommandTerm):
         self.yaw_seen[ids] = self.cube_yaw[ids] + yaw_noise * cfg.seen_yaw_noise
         self.hold_count[ids] = 0
         self.finished[ids] = False
-        self.lifted_once[ids] = False
         return super().reset(ids)
 
     def held(self, ids=None) -> torch.Tensor:
@@ -84,14 +82,8 @@ class CubeReading(CommandTerm):
     def _resample_command(self, env_ids):
         pass
 
-    def lift(self) -> torch.Tensor:
-        """How far the cube is above where it started (m)."""
-        z = self.cube.data.root_pos_w.torch[:, 2] - self._env.scene.env_origins[:, 2]
-        return z - self.cube_start[:, 2]
-
     def _update_command(self):
         held = self.held()
-        self.lifted_once |= held & (self.lift() > self.cfg.lifted_min)
         self.hold_count = torch.where(held, self.hold_count + 1, torch.zeros_like(self.hold_count))
         self.finished |= self.hold_count >= self.cfg.hold_steps
 
@@ -111,7 +103,6 @@ class CubeReadingCfg(CommandTermCfg):
     grasp_height: float = 0.0  # m above the cube centre where the pads should be
     held_finger_band: tuple[float, float] = (0.0135, 0.0172)  # left finger joint, m
     hold_steps: int = 30  # control steps (30 per second)
-    lifted_min: float = 0.004  # m, lifted this much while held: from then on it must not fall back
     seen_position_noise: float = 0.006  # m, either way
     seen_yaw_noise: float = 0.05  # rad, either way
     resampling_time_range: tuple[float, float] = (1.0e6, 1.0e6)  # nothing to resample

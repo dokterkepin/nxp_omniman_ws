@@ -2,15 +2,8 @@
 "/**":
   ros__parameters:
     detections_topic: /aruco_detections
-    object_topic: /lift_policy/object
+    object_topic: /pick_policy/object
     marker_id: 0
-    cube_size: 0.05              # m, marker in the middle of the top face, edges parallel
+    marker_to_center: 0.000      # m from the marker (top face) down to the cube centre; 0.025 for the policies trained on the centre. The only place to set it
     samples: 3
-    lost_after: 0.3              # s
     base_frame: base_link
-    grasp_frame: ee_link
-    grasp_offset: 0.02           # m along ee_link z, between the finger pads
-    attach_distance: 0.035       # m
-    gripper_joint: gripper_prismatic_joint
-    holding_min: 0.0             # gripper joint while it holds the cube (open 0.019, empty -0.010)
-    holding_max: 0.016

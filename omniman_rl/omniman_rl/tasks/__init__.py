@@ -1,1 +1,1 @@
-from . import approach, lift, pick, reach  # noqa: F401  (registers the gym ids)
+from . import approach, pick  # noqa: F401  (registers the gym ids)

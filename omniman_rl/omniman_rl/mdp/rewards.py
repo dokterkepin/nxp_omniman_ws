@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.utils.math import combine_frame_transforms, quat_apply
+from isaaclab.utils.math import quat_apply
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -39,69 +39,6 @@ def grasp_point_w(robot, body_id: int, offset: float) -> torch.Tensor:
     local = torch.zeros_like(pos)
     local[:, 2] = offset
     return pos + quat_apply(quat, local)
-
-
-def object_ee_distance(
-    env: ManagerBasedRLEnv,
-    std: float,
-    offset: float = 0.0,
-    ee_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=["ee_link"]),
-    object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
-) -> torch.Tensor:
-    """1 when the grasp point is at the object, falling off with distance (tanh kernel)."""
-    robot = env.scene[ee_cfg.name]
-    obj = env.scene[object_cfg.name]
-    ee_pos = grasp_point_w(robot, ee_cfg.body_ids[0], offset)
-    distance = torch.norm(obj.data.root_pos_w.torch - ee_pos, dim=1)
-    return 1.0 - torch.tanh(distance / std)
-
-
-def object_is_lifted(
-    env: ManagerBasedRLEnv,
-    minimal_height: float = 0.0,
-    above_table: float | None = None,
-    object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
-) -> torch.Tensor:
-    """1 while the object is above minimal_height (env frame), or above_table over the table."""
-    threshold = _lift_threshold(env, minimal_height, above_table)
-    return (_object_height(env, object_cfg) > threshold).float()
-
-
-def object_lifted_in_gripper(
-    env: ManagerBasedRLEnv,
-    above_table: float,
-    offset: float,
-    max_distance: float = 0.03,
-    ee_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=["ee_link"]),
-    object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
-) -> torch.Tensor:
-    """1 while the cube is lifted and between the finger pads (not falling or thrown)."""
-    robot = env.scene[ee_cfg.name]
-    obj = env.scene[object_cfg.name]
-    pads = grasp_point_w(robot, ee_cfg.body_ids[0], offset)
-    near = torch.norm(obj.data.root_pos_w.torch - pads, dim=1) < max_distance
-    return (object_is_lifted(env, above_table=above_table) > 0.5) & near
-
-
-def object_goal_distance(
-    env: ManagerBasedRLEnv,
-    std: float,
-    command_name: str,
-    minimal_height: float = 0.0,
-    above_table: float | None = None,
-    robot_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-    object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
-) -> torch.Tensor:
-    """1 when the lifted object is at the goal, falling off with distance. 0 while not lifted."""
-    robot = env.scene[robot_cfg.name]
-    obj = env.scene[object_cfg.name]
-    goal_b = env.command_manager.get_command(command_name)[:, :3]
-    goal_w, _ = combine_frame_transforms(
-        robot.data.root_pos_w.torch, robot.data.root_quat_w.torch, goal_b
-    )
-    distance = torch.norm(goal_w - obj.data.root_pos_w.torch, dim=1)
-    lifted = _object_height(env, object_cfg) > _lift_threshold(env, minimal_height, above_table)
-    return lifted.float() * (1.0 - torch.tanh(distance / std))
 
 
 def gripper_object_yaw_alignment(
@@ -287,7 +224,8 @@ def grasp_point_reach(
 ) -> torch.Tensor:
     """1 when the finger pad centre is at the grasp point (the cube centre, `height` higher: the
     finger edge must stay out of the table), falling off with distance (tanh kernel)."""
-    return 1.0 - torch.tanh(_grasp_distance(env, height, offset, ee_cfg, object_cfg) / std)
+    distance = _grasp_distance(env, height, offset, ee_cfg, object_cfg)
+    return 1.0 - torch.tanh(distance / std)
 
 
 def grasp_point_distance(
@@ -347,7 +285,6 @@ def moving_when_held(
 
 def closed_at_cube(
     env: ManagerBasedRLEnv,
-    command_name: str,
     height: float,
     offset: float,
     distance: float,
@@ -358,7 +295,8 @@ def closed_at_cube(
 ) -> torch.Tensor:
     """1 while the gripper is commanded closed with the pads at the grasp point. Closing anywhere
     else earns nothing, so it is not worth closing early or while hovering."""
-    near = _grasp_distance(env, height, offset, ee_cfg, object_cfg) < distance
+    dist = _grasp_distance(env, height, offset, ee_cfg, object_cfg)
+    near = dist < distance
     command = env.action_manager.get_term("gripper_action").processed_actions[:, 0].abs()
     is_closed = command < 0.5 * (abs(open_value) + abs(closed_value))
     return (near & is_closed).float()
@@ -407,33 +345,23 @@ def closed_on_nothing(
     return (is_closed & (finger < below)).float()
 
 
-def cube_lifted_while_held(
+def cube_fell_off_table(
     env: ManagerBasedRLEnv,
-    command_name: str,
-    height: float,
-    max_height: float,
-    start: float = 0.003,
+    rest_height: float,
+    below: float = 0.02,
     object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
 ) -> torch.Tensor:
-    """While the cube is held: 0 at `start` metres of lift, 1 at `height`, then back down to 0 at
-    `max_height` (a small lift is wanted, not a high one)."""
-    term = env.command_manager.get_term(command_name)
-    obj = env.scene[object_cfg.name]
-    z = obj.data.root_pos_w.torch[:, 2] - env.scene.env_origins[:, 2]
-    lift = z - term.cube_start[:, 2]
-    up = ((lift - start) / (height - start)).clamp(0.0, 1.0)
-    down = ((max_height - lift) / (max_height - height)).clamp(0.0, 1.0)
-    return term.held().float() * torch.minimum(up, down)
+    """Termination: the cube centre is below its rest height on the table: it fell over the edge.
 
-
-def cube_dropped(env: ManagerBasedRLEnv, command_name: str, fallen: float = 0.002) -> torch.Tensor:
-    """Termination: the cube was lifted in the gripper and is now back down and not held."""
-    term = env.command_manager.get_term(command_name)
-    return term.lifted_once & ~term.held() & (term.lift() < fallen)
+    rest_height is the cube centre above the table top when it stands on it.
+    """
+    return _object_height(env, object_cfg) < table_top_height(env) + rest_height - below
 
 
 def cube_held(
-    env: ManagerBasedRLEnv, command_name: str, table_ramp: float = 0.0
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    table_ramp: float = 0.0,
 ) -> torch.Tensor:
     """1 while the cube is held (between the pads, fingers stopped on it).
 

@@ -75,19 +75,16 @@ CAMERA_EYE = _pair(_V["camera_eye"])
 CAMERA_LOOKAT = _pair(_V["camera_lookat"])
 CAMERA_FOCAL_LENGTH = float(_V["focal_length"])
 
-HOME_EE_POSE = _pair(_S["robot"]["home_ee_pose"])
-
 # pick task
 _P = dict(_S["pick"])
-# PICK_VARIANT=4cm replaces some of the values with those of the section pick_4cm
-_VARIANT = os.environ.get("PICK_VARIANT", "")
-if _VARIANT:
-    _P.update(_S[f"pick_{_VARIANT}"])
 PICK_CUBE_SIZE = float(_P["cube_size"])
 # taller than wide: the cube on a plate
-PICK_CUBE_HEIGHT = float(_P.get("cube_height", _P["cube_size"]))
+PICK_CUBE_HEIGHT = float(_P["cube_height"])
 PICK_GRIPPER_GRIP = _pair(_P["gripper_grip_sim"])
 PICK_CUBE_YAW = float(_P["cube_yaw"])
+PICK_TABLE_SIZE = _pair(_P["table_size"])  # length away from the robot, width
+PICK_CUBE_X = _pair(_P["cube_x"])
+PICK_CUBE_Y = _pair(_P["cube_y"])
 PICK_SEEN_POSITION_NOISE = float(_P["seen_position_noise"])
 PICK_SEEN_YAW_NOISE = float(_P["seen_yaw_noise"])
 PICK_HELD_DISTANCE = float(_P["held_distance"])
@@ -98,7 +95,7 @@ PICK_CLOSE_DISTANCE = float(_P["close_distance"])
 PICK_EMPTY_FINGER = float(_P["empty_finger"])
 PICK_GRIPPER_STILL_DISTANCE = float(_P["gripper_still_distance"])
 PICK_EPISODE_LENGTH = float(_P["episode_length"])
-PICK_MAX_JOINT_SPEED = float(_P.get("max_joint_speed", MAX_JOINT_SPEED))
+PICK_MAX_JOINT_SPEED = float(_P["max_joint_speed"])
 PICK_CLOSE_MAX_JOINT_SPEED = float(_P["close_max_joint_speed"])
 PICK_ARM_VELOCITY_NOISE = float(_P["arm_velocity_noise"])
 PICK_ARM_ACCELERATION_NOISE = float(_P["arm_acceleration_noise"])
@@ -112,10 +109,6 @@ PICK_TABLE_MARGIN = float(_PR.pop("table_margin"))
 PICK_HELD_TABLE_RAMP = float(_PR.pop("held_table_ramp"))
 PICK_TABLE_DEPTH = float(_PR.pop("table_depth"))
 PICK_REWARDS = {k: float(v) for k, v in _PR.items()}
-
-# start the pick penalties (cube pushed, table touched) at this share and raise them in training;
-# 1.0 means full from the start. Set with the environment variable PICK_PENALTY_START.
-PICK_PENALTY_START = float(os.environ.get("PICK_PENALTY_START", "1.0"))
 # PICK_RESUME=1 when training continues from a checkpoint: the jitter penalties (joint_acc,
 # action_rate,
 # joint_vel) start at their final weights instead of rising again from the weak start values

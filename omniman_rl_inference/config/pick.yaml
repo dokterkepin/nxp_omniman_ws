@@ -20,10 +20,8 @@
       - left_finger_prismatic_joint=gripper_prismatic_joint*1
       - right_finger_prismatic_joint=gripper_prismatic_joint*-1
     base_frame: base_link
-    velocity_scale: 1.0          # 1.0 = up to 1 rad/s, lower it for first tests
     joint_state_timeout: 0.2     # s, no commands if /joint_states is older
-    fresh_inputs: [""]           # the cube is read once and stays (the wrist camera loses it near the cube)
-    input_timeout: 0.5           # s
+    gripper_min_interval: 0.3    # s between gripper changes, the gripper is slower than 30 Hz
     max_gripper_flips: 6         # stop if the gripper keeps changing (it should close once)
     gripper_flip_window: 8.0     # s
     move_to_start: true          # trained from the home pose: go there first

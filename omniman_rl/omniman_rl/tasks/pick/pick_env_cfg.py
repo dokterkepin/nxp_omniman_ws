@@ -42,7 +42,7 @@ from omniman_rl.tasks.approach.approach_env_cfg import (
     EventCfg as ApproachEventCfg,
     OmniarmApproachEnvCfg,
 )
-from omniman_rl.tasks.lift.lift_env_cfg import GRASP_OFFSET, TABLE_TOP_Z
+from omniman_rl.tasks.scene import BASE_FRONT_X, GRASP_OFFSET, TABLE_GAP, TABLE_TOP_Z
 
 R = cfg.PICK_REWARDS
 FINGERS = list(OMNIARM_FINGER_JOINTS)
@@ -153,17 +153,19 @@ class ObservationsCfg:
 
 @configclass
 class EventCfg(ApproachEventCfg):
+    # the cube anywhere on the table, a third of the resets along one of its edges and a third in
+    # one of its corners (within 2 cm of the end of the range), so the corners are learned too
     reset_object_position = EventTerm(
-        func=mdp.reset_root_state_uniform,
+        func=omni_mdp.reset_cube_near_edges,
         mode="reset",
         params={
-            "pose_range": {
-                "x": (cfg.CUBE_X[0] - SPAWN_X, cfg.CUBE_X[1] - SPAWN_X),
-                "y": (cfg.CUBE_Y[0], cfg.CUBE_Y[1]),
-                "z": (cfg.TABLE_HEIGHT_RANDOM + 0.003, cfg.TABLE_HEIGHT_RANDOM + 0.003),
-                "yaw": (-cfg.PICK_CUBE_YAW, cfg.PICK_CUBE_YAW),
-            },
-            "velocity_range": {},
+            "x_range": cfg.PICK_CUBE_X,
+            "y_range": cfg.PICK_CUBE_Y,
+            "yaw_range": (-cfg.PICK_CUBE_YAW, cfg.PICK_CUBE_YAW),
+            "z_offset": cfg.TABLE_HEIGHT_RANDOM + 0.003,
+            "edge_band": 0.02,
+            "edge_share": 1.0 / 3.0,
+            "corner_share": 1.0 / 3.0,
             "asset_cfg": SceneEntityCfg("object"),
         },
     )
@@ -207,7 +209,9 @@ class RewardsCfg:
         func=omni_mdp.grasp_point_reach, weight=R["reach_fine"], params={"std": 0.02, **GRASP}
     )
     reach_precise = RewTerm(
-        func=omni_mdp.grasp_point_reach, weight=R["reach_precise"], params={"std": 0.007, **GRASP}
+        func=omni_mdp.grasp_point_reach,
+        weight=R["reach_precise"],
+        params={"std": 0.007, **GRASP},
     )
     reach_distance = RewTerm(
         func=omni_mdp.grasp_point_distance, weight=R["reach_distance"], params=dict(GRASP)
@@ -222,23 +226,12 @@ class RewardsCfg:
     closed_at_cube = RewTerm(
         func=omni_mdp.closed_at_cube,
         weight=R["closed_at_cube"],
-        params={
-            "command_name": "cube",
-            "distance": cfg.PICK_CLOSE_DISTANCE,
-            **GRASP,
-            **GRIPPER_ARGS,
-        },
+        params={"distance": cfg.PICK_CLOSE_DISTANCE, **GRASP, **GRIPPER_ARGS},
     )
     held = RewTerm(
         func=omni_mdp.cube_held,
         weight=R["held"],
         params={"command_name": "cube", "table_ramp": cfg.PICK_HELD_TABLE_RAMP},
-    )
-    # a small lift while held earns more, up to lift_height
-    lifted_held = None if not R["lifted_held"] else RewTerm(
-        func=omni_mdp.cube_lifted_while_held,
-        weight=R["lifted_held"],
-        params={"command_name": "cube", "height": R["lift_height"], "max_height": R["lift_max"]},
     )
     # no gripper movement (closing, or any open/close change) before the pads reached the cube
     gripper_early_move = RewTerm(
@@ -272,7 +265,7 @@ class RewardsCfg:
     # the cube stays on the table where it is, the gripper stays off the table
     cube_pushed = RewTerm(
         func=omni_mdp.object_pushed_on_table_penalty,
-        weight=R["cube_pushed"] * cfg.PICK_PENALTY_START,
+        weight=R["cube_pushed"],
         params={
             "tolerance": cfg.PICK_PUSH_TOLERANCE,
             "above_table": LIFTED,
@@ -284,14 +277,14 @@ class RewardsCfg:
         weight=R["cube_lost"],
         params={"term_keys": "cube_pushed_away"},
     )
-    # lifted in the gripper and then dropped: a high penalty and the episode ends
-    cube_dropped = None if not R["cube_dropped"] else RewTerm(
-        func=mdp.is_terminated_term, weight=R["cube_dropped"], params={"term_keys": "cube_dropped"}
-    )
     table_touch = RewTerm(
         func=omni_mdp.table_touch_penalty,
-        weight=R["table_touch"] * cfg.PICK_PENALTY_START,
+        weight=R["table_touch"],
         params={"margin": cfg.PICK_TABLE_MARGIN},
+    )
+    # pushed over the table edge and fell: a high penalty and the episode ends
+    cube_fell = RewTerm(
+        func=mdp.is_terminated_term, weight=R["cube_fell"], params={"term_keys": "cube_fell"}
     )
     table_lost = RewTerm(
         func=mdp.is_terminated_term,
@@ -321,22 +314,10 @@ class TerminationsCfg:
         func=omni_mdp.object_pushed_on_table,
         params={"threshold": cfg.PICK_PUSH_LIMIT, "above_table": LIFTED, "command_name": "cube"},
     )
-    cube_dropped = (
-        DoneTerm(func=omni_mdp.cube_dropped, params={"command_name": "cube"})
-        if R["cube_dropped"]
-        else None
+    cube_fell = DoneTerm(
+        func=omni_mdp.cube_fell_off_table, params={"rest_height": cfg.PICK_CUBE_HEIGHT / 2}
     )
     table_pressed = DoneTerm(func=omni_mdp.table_pressed, params={"depth": cfg.PICK_TABLE_DEPTH})
-
-
-MID_SHARE = 0.3 if cfg.PICK_PENALTY_START < 1 else 1.0
-
-
-def _penalty_stage(term, final, share, steps):
-    return CurrTerm(
-        func=mdp.modify_reward_weight,
-        params={"term_name": term, "weight": final * share, "num_steps": steps},
-    )
 
 
 @configclass
@@ -345,12 +326,6 @@ class CurriculumCfg(ApproachCurriculumCfg):
         func=mdp.modify_reward_weight,
         params={"term_name": "joint_acc", "weight": cfg.PICK_JOINT_ACC_FINAL, "num_steps": 12000},
     )
-    # with PICK_PENALTY_START below 1 the push and table penalties rise in two steps (about 500 and
-    # 1500 iterations); at 1.0 these only set the weight it already has
-    cube_pushed_mid = _penalty_stage("cube_pushed", R["cube_pushed"], MID_SHARE, 12000)
-    cube_pushed_full = _penalty_stage("cube_pushed", R["cube_pushed"], 1.0, 36000)
-    table_touch_mid = _penalty_stage("table_touch", R["table_touch"], MID_SHARE, 12000)
-    table_touch_full = _penalty_stage("table_touch", R["table_touch"], 1.0, 36000)
 
 
 @configclass
@@ -367,3 +342,12 @@ class OmniarmPickEnvCfg(OmniarmApproachEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         self.episode_length_s = cfg.PICK_EPISODE_LENGTH
+        # the real table (25 x 23 cm, front edge 1 cm in front of the base), not the larger one of
+        # the approach task: a cube pushed over its edge falls
+        length, width = cfg.PICK_TABLE_SIZE
+        table = self.scene.table
+        table.spawn = replace(table.spawn, size=(length, width, table.spawn.size[2]))
+        table.init_state = replace(
+            table.init_state,
+            pos=(BASE_FRONT_X + TABLE_GAP + length / 2, 0.0, table.init_state.pos[2]),
+        )

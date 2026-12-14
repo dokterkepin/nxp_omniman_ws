@@ -36,18 +36,13 @@ from omniman_rl import mdp as omni_mdp
 from omniman_rl.assets import OMNIARM_ARM_JOINTS, OMNIARM_CFG, OMNIARM_FINGER_JOINTS
 from omniman_rl.tasks.approach import settings as cfg
 from omniman_rl.tasks.approach.settings import CUBE_X, CUBE_Y, HOME_JOINT_POS, TABLE_HEIGHT_RANDOM
-from omniman_rl.tasks.lift.lift_env_cfg import (
-    CUBE_SIZE,
-    GRASP_OFFSET,
-    LiftPhysicsCfg,
-    LiftSceneCfg,
-)
+from omniman_rl.tasks.scene import CUBE_SIZE, GRASP_OFFSET, TablePhysicsCfg, TableSceneCfg
 
-SPAWN_X = (0.17 + 0.44) / 2  # where LiftSceneCfg puts the cube before the reset moves it
+SPAWN_X = (0.17 + 0.44) / 2  # where TableSceneCfg puts the cube before the reset moves it
 
 
 @configclass
-class ApproachSceneCfg(LiftSceneCfg):
+class ApproachSceneCfg(TableSceneCfg):
     robot: ArticulationCfg = replace(
         OMNIARM_CFG,
         prim_path="{ENV_REGEX_NS}/Robot",
@@ -326,7 +321,7 @@ class OmniarmApproachEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 1 / 120
         # with --viz the viewer draws only a few arms, every third control step, so it stays light
         self.sim.render_interval = self.decimation * cfg.RENDER_EVERY
-        self.sim.physics = LiftPhysicsCfg()
+        self.sim.physics = TablePhysicsCfg()
         self.sim.visualizer_cfgs = VisualizerCfg(
             max_visible_envs=len(cfg.VISIBLE_ENVS),
             visible_env_indices=list(cfg.VISIBLE_ENVS),

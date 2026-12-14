@@ -1,6 +1,22 @@
+import os
+
 from isaaclab.utils import configclass
 
-from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
+from isaaclab_rl.rsl_rl import (
+    RslRlMLPModelCfg,
+    RslRlOnPolicyRunnerCfg,
+    RslRlPpoAlgorithmCfg,
+    RslRlSymmetryCfg,
+)
+
+from .symmetry import mirror_left_right
+
+# PICK_SYMMETRY=1: every sample also trains the policy mirrored left-right (see symmetry.py)
+_SYMMETRY = (
+    RslRlSymmetryCfg(use_data_augmentation=True, data_augmentation_func=mirror_left_right)
+    if os.environ.get("PICK_SYMMETRY", "") == "1"
+    else None
+)
 
 
 @configclass
@@ -34,4 +50,5 @@ class OmniarmPickPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         lam=0.95,
         desired_kl=0.01,
         max_grad_norm=1.0,
+        symmetry_cfg=_SYMMETRY,
     )

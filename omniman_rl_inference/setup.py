@@ -25,9 +25,7 @@ setup(
         "console_scripts": [
             "policy_node = omniman_rl_inference.policy_node:main",
             "aruco_object_node = omniman_rl_inference.aruco_object_node:main",
-            "aruco_target_node = omniman_rl_inference.aruco_target_node:main",
-            "pick_place_node = omniman_rl_inference.pick_place_node:main",
-            "target_joystick_node = omniman_rl_inference.target_joystick_node:main",
+            "joystick_node = omniman_rl_inference.joystick_node:main",
         ],
     },
 )

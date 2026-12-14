@@ -1,6 +1,5 @@
 # Settings of the approach task, in one place. The training (omniman_rl, tasks/approach/settings.py)
-# reads this file, and the robot node can read the same file (set settings_file: in pick_place.yaml)
-# so both use the same numbers. Edit a value, then start a new training. A run keeps the values it
+# reads this file. Edit a value, then start a new training. A run keeps the values it
 # started with. Lengths are in metres, angles in radians unless the name says degrees.
 
 robot:
@@ -15,9 +14,6 @@ robot:
     palm_yaw_joint: 0.0
     gripper_prismatic_joint: 0.019
     right_finger_prismatic_joint: -0.019
-  # the same home as an ee_link pose in base_link (x y z qx qy qz qw), by forward kinematics.
-  # Only the robot node uses it: change it when home_joint_pos changes.
-  home_ee_pose: [0.1377, -0.0040, 0.2473, 0.0, 0.9284, 0.0, 0.3717]
   gripper_open: [0.019, -0.019]  # left, right finger, held open the whole time
   max_joint_speed: 0.5  # rad/s, slow on purpose
   arm_lag_range: [0.03, 0.22]  # s the arm follows its command late (real arm: 0.11 to 0.18)
@@ -67,11 +63,11 @@ rewards:  # weights, a minus sign is a penalty
 
 viewer:  # only with --viz
   visible_envs: [0, 1, 2, 3]  # which robots the window draws: next to each other
-  render_every: 3  # draw every third control step (higher = lighter)
+  render_every: 2  # draw every 2nd control step (higher = lighter, lower = smoother)
   # The window starts looking at robot camera_env from camera_eye (offset from that robot's origin).
   # Where the robots stand depends on how many there are: give the number of the run that has the
   # viewer here (the same as its --num_envs). 1024 keeps the window fast.
-  num_envs: 1024
+  num_envs: 2048
   camera_env: 1
   camera_eye: [1.3, -1.8, 0.9]  # m
   camera_lookat: [0.25, 0.4, 0.15]  # m
@@ -86,16 +82,27 @@ pick:  # the pick task (Omniarm-Pick-v0), full reinforcement learning: no waypoi
   # Where the gripper closes to: not fully shut (-0.010), so the motor does not overload on the cube.
   # Left, right finger. The cube stops the fingers at 0.015 in the simulation.
   gripper_grip_sim: [-0.005, 0.005]
-  cube_size: 0.05  # m, the cube is this wide, long and high (the 4 cm cube: see pick_4cm below)
+  cube_size: 0.04  # m, the cube is this wide and long
+  # the cube stands on a 1 cm plate of the same footprint (a 4 x 4 x 5 cm block): the finger tips
+  # stay above the table while the pads hold the upper part of the cube
+  cube_height: 0.05  # m, the block is this high
   cube_yaw: 0.15  # rad, the cube stands turned up to this much either way
+  # the real table: 25 cm going away from the robot, 23 cm side to side, its front edge 1 cm in
+  # front of the base (x 0.137 to 0.387, y -0.115 to 0.115). A cube pushed over its edge falls.
+  table_size: [0.25, 0.23]
+  # where the cube centre starts (base_link frame): anywhere on that table, into every corner (the
+  # 4 cm cube a few mm from the edges). The arm forward kinematics reach all of it with the gripper
+  # across the cube faces.
+  cube_x: [0.16, 0.36]
+  cube_y: [-0.09, 0.09]
   seen_position_noise: 0.006  # m, the camera reading is off by up to this, either way, per episode
   seen_yaw_noise: 0.05  # rad
   held_distance: 0.03  # m, the finger pads this close to the grasp point (grasp_height above the cube centre): held, so a shallow grab does not count
-  held_finger_band: [0.0135, 0.0172]  # left finger joint when it stopped on the cube
+  held_finger_band: [0.0065, 0.0125]  # left finger joint when it stopped on the cube (the squeeze to -0.005 pushes it in to about 0.0087)
   hold_time: 1.0  # s held counts as a success (a measure only, the episode goes on)
-  grasp_height: 0.012  # m above the cube centre where the pads should be (the finger edge must clear the table)
+  grasp_height: 0.012  # m above the block centre (34 mm above the table: as low as the fingertips allow)
   close_distance: 0.02  # m, closing earns a reward when the pads are this close to the grasp point
-  empty_finger: 0.0125  # m, closed and the fingers went below this: closed on nothing
+  empty_finger: 0.006  # m, closed and the fingers went below this: closed on nothing
   gripper_still_distance: 0.025  # m, with the pads farther than this from the cube the gripper must stay open and still
   episode_length: 12.0  # s
   # noise on the arm, so the policy cannot rely on a perfect arm, and a penalty on jitter
@@ -112,16 +119,13 @@ pick:  # the pick task (Omniarm-Pick-v0), full reinforcement learning: no waypoi
     yaw_align: 2.0  # fingers across two faces of the cube
     closed_at_cube: 5.0  # gripper closed with the pads at the cube
     held: 15.0  # cube held, every step, as long as it is held
-    lifted_held: 0.0  # on top of held: the cube lifted a little off the table while held (full at lift_height)
-    lift_height: 0.01  # m, the lift that earns the full reward
-    lift_max: 0.015  # m, the reward is back to zero at this lift: no more than about 1 cm
     empty_close: -2.0  # closed on nothing
     gripper_early_move: -40.0  # gripper closed or changed before the pads reached the cube, per step
-    moving_when_held: -100.0  # any joint moving (speed squared + 0.25 x action squared) while the cube is held: stand still
+    moving_when_held: -100.0  # any joint moving (speed squared + 0.25 x action squared) while the cube is held (it was -100 when the arm had to stand still; lifting needs motion)
     moving_at_cube: -4.0  # arm moving (joint speed squared + 0.25 x action squared) with the pads at the cube: stay still
     cube_pushed: -150.0  # cube pushed along the table
     cube_lost: -50.0  # ends the episode; a termination penalty is scaled by the step time (-6000 is about -200), it must cost more than the per-step penalties that stop when the episode ends
-    cube_dropped: 0.0  # lifted in the gripper, then fell back: the episode ends (a termination penalty is scaled by the step time, -3000 is about -100)
+    cube_fell: -50.0  # the cube fell off the table (pushed over its edge): the episode ends. As cheap as the other endings: much more (-3000) and the policy learned to end the episode by pressing the table or pushing the cube, then stopped grasping
     joint_acc: -1.0e-3  # jitter: squared joint acceleration (smooth move about 1, jitter about 14), rises to joint_acc_final
     joint_acc_final: -3.0e-2
     cube_push_tolerance: 0.006  # m, closing the fingers centres the cube a little
@@ -134,14 +138,3 @@ pick:  # the pick task (Omniarm-Pick-v0), full reinforcement learning: no waypoi
     table_margin: 0.005  # m
     held_table_ramp: 0.004  # m: the held reward fades to zero as the gripper goes lower than this above the table top
     table_depth: 0.004  # m
-
-pick_4cm:  # PICK_VARIANT=4cm: the pick task with a 4 cm cube. These values replace the ones in pick:.
-  # The fingers touch the cube at 0.010 (gap = 0.020 + 2 x joint), closing to 0.001 squeezes about
-  # 9 mm further. The pads stay about 3.5 cm above the table (so the finger edge clears it).
-  cube_size: 0.04
-  # the cube stands on a 1 cm plate of the same footprint (a 4 x 4 x 5 cm block): the finger tips
-  # stay above the table while the pads hold the upper part of the cube
-  cube_height: 0.05
-  grasp_height: 0.012  # m above the block centre (37 mm above the table)
-  held_finger_band: [0.0065, 0.0125]  # left finger joint when it stopped on the cube (the squeeze to -0.005 pushes it in to about 0.0087)
-  empty_finger: 0.006  # below this: closed on nothing

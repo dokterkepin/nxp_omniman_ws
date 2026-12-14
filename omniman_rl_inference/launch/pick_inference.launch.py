@@ -1,7 +1,8 @@
 """Pick policy (full RL): reads the cube once from its ArUco marker, reaches it and closes the
-gripper on it. The cube is 4 cm on a 1 cm plate, 5 cm to the marker (aruco cube_size).
-Joystick: A = start, B = stop, X = look again.
-Start joy_linux yourself when using the joystick.
+gripper on it. The cube is 4 cm on a 1 cm plate, 5 cm to the marker (set marker_to_center
+in config/aruco_object.yaml).
+Joystick: A = start, B = stop, X = look again (start joy_linux yourself).
+The marker id and marker_to_center are set in config/aruco_object.yaml.
 """
 
 import os
@@ -26,12 +27,6 @@ def generate_launch_description():
                 default_value="true",
                 description="A starts, B stops, X looks for the cube again (needs joy_linux)",
             ),
-            DeclareLaunchArgument("marker_id", default_value="0"),
-            DeclareLaunchArgument(
-                "cube_size",
-                default_value="0.05",
-                description="m, marker height above the table: the 4 cm cube on its plate",
-            ),
             Node(
                 package="omniman_rl_inference",
                 executable="policy_node",
@@ -52,34 +47,16 @@ def generate_launch_description():
                 executable="aruco_object_node",
                 name="aruco_object",
                 output="screen",
-                parameters=[
-                    os.path.join(share, "config", "aruco_object.yaml"),
-                    {
-                        "object_topic": "/pick_policy/object",
-                        # the pick policy was trained with the cube read once and fixed:
-                        # never let the node move the cube with the gripper (an empty range
-                        # switches that off)
-                        "holding_min": 1.0,
-                        "holding_max": 1.0,
-                        "marker_id": ParameterValue(
-                            LaunchConfiguration("marker_id"), value_type=int
-                        ),
-                        "cube_size": ParameterValue(
-                            LaunchConfiguration("cube_size"), value_type=float
-                        ),
-                    },
-                ],
+                parameters=[os.path.join(share, "config", "aruco_object.yaml")],
             ),
             Node(
                 package="omniman_rl_inference",
-                executable="target_joystick_node",
-                name="target_joystick",
+                executable="joystick_node",
+                name="joystick",
                 output="screen",
                 parameters=[
                     os.path.join(share, "config", "joystick.yaml"),
                     {
-                        "policy_path": policy,
-                        "target_topic": "/pick_policy/unused",
                         "enable_service": "/pick_policy/enable",
                         "redetect_service": "/aruco_object/redetect",
                     },
