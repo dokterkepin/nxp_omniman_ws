@@ -77,6 +77,7 @@ class ArucoObjectNode(Node):
     def _on_redetect(self, request, response):
         self.locked = False
         self.positions.clear()
+        self.position = None  # nothing is published until the new reading is locked
         response.success, response.message = True, "looking for the marker again"
         self.get_logger().info(response.message)
         return response
@@ -109,7 +110,7 @@ class ArucoObjectNode(Node):
             )
 
     def _on_timer(self):
-        if self.position is None:
+        if not self.locked:  # the cube is published only after the reading is locked
             return
         out = PoseStamped()
         out.header.frame_id = self.base_frame

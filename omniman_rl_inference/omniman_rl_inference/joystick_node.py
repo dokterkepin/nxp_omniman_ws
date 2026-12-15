@@ -1,6 +1,6 @@
 """Joystick for the pick policy.
 
-    A ──► enable the policy (it starts from home and reaches for the cube)
+    A ──► look for the cube again, then start the policy from the beginning (home, open gripper)
     B ──► disable, the arm holds its position
     X ──► look for the cube with the camera again (aruco_object ~/redetect)
 
@@ -33,18 +33,30 @@ class JoystickNode(Node):
         self.redetect = self.create_client(Trigger, param("redetect_service"))
         self.prev_buttons = []
         self.create_subscription(Joy, "/joy", self._on_joy, 10)
-        self.get_logger().info("A = enable, B = stop, X = look for the cube again")
+        self.get_logger().info("A = restart (look again, then start), B = stop, X = look again")
 
     def _on_joy(self, msg: Joy):
         pressed = [int(b) for b in msg.buttons]
         prev = self.prev_buttons + [0] * (len(pressed) - len(self.prev_buttons))
         if self._edge(pressed, prev, self.buttons["send"]):
-            self._call(self.enable, SetBool.Request(data=True))
+            self._restart()
         if self._edge(pressed, prev, self.buttons["stop"]):
             self._call(self.enable, SetBool.Request(data=False))
         if self._edge(pressed, prev, self.buttons["redetect"]):
             self._call(self.redetect, Trigger.Request())
         self.prev_buttons = pressed
+
+    def _restart(self):
+        """Forget the old cube first, then enable: the policy starts clean on a new reading."""
+        if not self.redetect.service_is_ready():
+            self.get_logger().warn(f"{self.redetect.srv_name} is not available")
+            return
+        future = self.redetect.call_async(Trigger.Request())
+        future.add_done_callback(self._on_redetected)
+
+    def _on_redetected(self, future):
+        self._on_done(future)
+        self._call(self.enable, SetBool.Request(data=True))
 
     @staticmethod
     def _edge(now, before, index):

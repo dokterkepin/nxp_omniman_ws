@@ -153,8 +153,8 @@ class ObservationsCfg:
 
 @configclass
 class EventCfg(ApproachEventCfg):
-    # the cube anywhere on the table, a third of the resets along one of its edges and a third in
-    # one of its corners (within 2 cm of the end of the range), so the corners are learned too
+    # 60% of the resets in the outer area (30% in a corner, 30% along an edge, within 2 cm of the
+    # end of the range), 40% in the middle area
     reset_object_position = EventTerm(
         func=omni_mdp.reset_cube_near_edges,
         mode="reset",
@@ -164,8 +164,8 @@ class EventCfg(ApproachEventCfg):
             "yaw_range": (-cfg.PICK_CUBE_YAW, cfg.PICK_CUBE_YAW),
             "z_offset": cfg.TABLE_HEIGHT_RANDOM + 0.003,
             "edge_band": 0.02,
-            "edge_share": 1.0 / 3.0,
-            "corner_share": 1.0 / 3.0,
+            "edge_share": 0.3,
+            "corner_share": 0.3,
             "asset_cfg": SceneEntityCfg("object"),
         },
     )
@@ -226,12 +226,24 @@ class RewardsCfg:
     closed_at_cube = RewTerm(
         func=omni_mdp.closed_at_cube,
         weight=R["closed_at_cube"],
-        params={"distance": cfg.PICK_CLOSE_DISTANCE, **GRASP, **GRIPPER_ARGS},
+        params={
+            "distance": cfg.PICK_CLOSE_DISTANCE,
+            "edge_share": cfg.PICK_GRADE_EDGE_SHARE,
+            **GRASP,
+            **GRIPPER_ARGS,
+        },
     )
     held = RewTerm(
         func=omni_mdp.cube_held,
         weight=R["held"],
-        params={"command_name": "cube", "table_ramp": cfg.PICK_HELD_TABLE_RAMP},
+        params={
+            "command_name": "cube",
+            "table_ramp": cfg.PICK_HELD_TABLE_RAMP,
+            "grade_height": cfg.PICK_GRASP_HEIGHT,
+            "grade_offset": GRASP_OFFSET,
+            "grade_distance": cfg.PICK_HELD_DISTANCE,
+            "edge_share": cfg.PICK_GRADE_EDGE_SHARE,
+        },
     )
     # no gripper movement (closing, or any open/close change) before the pads reached the cube
     gripper_early_move = RewTerm(

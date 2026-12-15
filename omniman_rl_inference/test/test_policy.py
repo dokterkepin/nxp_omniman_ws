@@ -7,7 +7,7 @@ import pytest
 
 from omniman_rl_inference.policy import Input, Policy, PolicyRunner
 
-MODELS = sorted((Path(__file__).resolve().parents[1] / "models").glob("*_policy.npz"))
+MODELS = sorted((Path(__file__).resolve().parents[1] / "models").glob("*.npz"))
 
 
 @pytest.mark.parametrize("path", MODELS, ids=[p.stem for p in MODELS])

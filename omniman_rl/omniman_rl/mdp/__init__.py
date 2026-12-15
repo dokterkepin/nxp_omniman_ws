@@ -1,6 +1,24 @@
 from .commands import CubePoseCommand, CubePoseCommandCfg, pitch_window, tool_orientation
 from .cube_reading import CubeReading, CubeReadingCfg
-from .events import reset_cube_near_edges
+from .place import (
+    PlaceTargetCommand,
+    DwellNearTarget,
+    PlaceTargetCommandCfg,
+    ProgressToTarget,
+    cube_dragged_on_table,
+    cube_goal_error,
+    cube_goal_error_tanh,
+    cube_lifted,
+    cube_pressed_into_table,
+    gripper_flip,
+    speed_near_goal,
+    hold_cube_at_goal,
+    moving_after_release,
+    opened_early,
+    released_at_target,
+    released_near_target,
+)
+from .events import reset_cube_near_edges, reset_to_held_state
 from .actions import IntegratedJointPositionAction, IntegratedJointPositionActionCfg
 from .observations import (
     cube_seen_position,
@@ -35,6 +53,22 @@ from .rewards import (
 )
 
 __all__ = [
+    "PlaceTargetCommand",
+    "DwellNearTarget",
+    "PlaceTargetCommandCfg",
+    "ProgressToTarget",
+    "cube_dragged_on_table",
+    "cube_goal_error",
+    "cube_goal_error_tanh",
+    "cube_lifted",
+    "cube_pressed_into_table",
+    "gripper_flip",
+    "speed_near_goal",
+    "hold_cube_at_goal",
+    "moving_after_release",
+    "opened_early",
+    "released_at_target",
+    "released_near_target",
     "CubePoseCommand",
     "CubePoseCommandCfg",
     "CubeReading",
@@ -50,6 +84,7 @@ __all__ = [
     "closed_on_nothing",
     "cube_fell_off_table",
     "reset_cube_near_edges",
+    "reset_to_held_state",
     "cube_held",
     "object_pushed_on_table",
     "object_pushed_on_table_penalty",

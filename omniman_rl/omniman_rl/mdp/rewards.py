@@ -290,16 +290,20 @@ def closed_at_cube(
     distance: float,
     open_value: float,
     closed_value: float,
+    edge_share: float = 1.0,
     ee_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=["ee_link"]),
     object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
 ) -> torch.Tensor:
     """1 while the gripper is commanded closed with the pads at the grasp point. Closing anywhere
-    else earns nothing, so it is not worth closing early or while hovering."""
+    else earns nothing, so it is not worth closing early or while hovering. With edge_share < 1
+    the reward falls from 1 at the grasp point to edge_share at `distance` from it: closing
+    exactly at the point (deeper on the cube) pays more than closing at the edge of the zone."""
     dist = _grasp_distance(env, height, offset, ee_cfg, object_cfg)
     near = dist < distance
     command = env.action_manager.get_term("gripper_action").processed_actions[:, 0].abs()
     is_closed = command < 0.5 * (abs(open_value) + abs(closed_value))
-    return (near & is_closed).float()
+    grade = 1.0 - (1.0 - edge_share) * (dist / distance).clamp(0.0, 1.0)
+    return (near & is_closed).float() * grade
 
 
 def gripper_moved_early(
@@ -362,9 +366,17 @@ def cube_held(
     env: ManagerBasedRLEnv,
     command_name: str,
     table_ramp: float = 0.0,
+    grade_height: float = 0.0,
+    grade_offset: float = 0.0,
+    grade_distance: float = 0.0,
+    edge_share: float = 1.0,
+    ee_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=["ee_link"]),
+    object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
 ) -> torch.Tensor:
     """1 while the cube is held (between the pads, fingers stopped on it).
 
+    With edge_share < 1 the reward is graded by the pads' distance to the grasp point: full at
+    the point, edge_share of it at grade_distance. A deeper grip pays more every step.
     With table_ramp > 0 the reward fades out as the gripper gets lower than table_ramp above the
     table top: full at table_ramp or higher, zero at the table top or below. Holding the cube
     with the fingers pressed on the table earns nothing.
@@ -372,4 +384,7 @@ def cube_held(
     held = env.command_manager.get_term(command_name).held().float()
     if table_ramp > 0.0:
         held = held * (gripper_table_clearance(env) / table_ramp).clamp(0.0, 1.0)
+    if grade_distance > 0.0 and edge_share < 1.0:
+        dist = _grasp_distance(env, grade_height, grade_offset, ee_cfg, object_cfg)
+        held = held * (1.0 - (1.0 - edge_share) * (dist / grade_distance).clamp(0.0, 1.0))
     return held

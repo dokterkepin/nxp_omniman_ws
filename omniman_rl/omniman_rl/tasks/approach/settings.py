@@ -5,6 +5,7 @@ APPROACH_SETTINGS at another file), then start the training again. approach_env_
 names below, nothing else needs to change.
 """
 
+import math
 import os
 from pathlib import Path
 
@@ -69,7 +70,8 @@ REWARDS = {k: float(v) for k, v in _R.items()}
 _V = _S["viewer"]
 VISIBLE_ENVS = [int(i) for i in _V["visible_envs"]]
 RENDER_EVERY = int(_V["render_every"])
-VIEWER_NUM_ENVS = int(_V["num_envs"])
+# the camera follows the number of robots of the run: scripts/view_policy.sh sets this variable
+VIEWER_NUM_ENVS = int(os.environ.get("VIEWER_NUM_ENVS", _V["num_envs"]))
 CAMERA_ENV = int(_V["camera_env"])
 CAMERA_EYE = _pair(_V["camera_eye"])
 CAMERA_LOOKAT = _pair(_V["camera_lookat"])
@@ -92,6 +94,7 @@ PICK_HELD_BAND = _pair(_P["held_finger_band"])
 PICK_HOLD_STEPS = int(round(float(_P["hold_time"]) * 30))  # 30 control steps per second
 PICK_GRASP_HEIGHT = float(_P["grasp_height"])
 PICK_CLOSE_DISTANCE = float(_P["close_distance"])
+PICK_GRADE_EDGE_SHARE = float(_P["grade_edge_share"])
 PICK_EMPTY_FINGER = float(_P["empty_finger"])
 PICK_GRIPPER_STILL_DISTANCE = float(_P["gripper_still_distance"])
 PICK_EPISODE_LENGTH = float(_P["episode_length"])
@@ -113,3 +116,32 @@ PICK_REWARDS = {k: float(v) for k, v in _PR.items()}
 # action_rate,
 # joint_vel) start at their final weights instead of rising again from the weak start values
 PICK_RESUME = os.environ.get("PICK_RESUME", "") == "1"
+
+# place task
+_L = _S["place"]
+PLACE_TARGET_LOW = PLACE_TARGET_HIGH = _pair(_L["target"])  # one fixed target
+PLACE_TARGET_PITCH = math.radians(float(_L["target_pitch"]))
+PLACE_CUBE_IN_GRIPPER = _pair(_L["cube_in_gripper"])
+PLACE_GRIPPER_CLOSED = _pair(_L["gripper_closed_sim"])
+PLACE_FINGER_HELD = float(_L["finger_held"])
+PLACE_LIFT_HEIGHT = float(_L["lift_height"])
+PLACE_MOVING_SPEED = float(_L["moving_speed"])
+PLACE_DWELL_DISTANCE = float(_L["dwell_distance"])
+PLACE_DWELL_GRACE = int(_L["dwell_grace_steps"])
+PLACE_DWELL_RAMP = int(_L["dwell_ramp_steps"])
+PLACE_HELD_DISTANCE = float(_L["progress_held_distance"])
+PLACE_RELEASE_SCALE = float(_L["release_scale"])
+PLACE_RING_INNER = float(_L["ring_inner"])
+PLACE_CUBE_FREE_DISTANCE = float(_L["cube_free_distance"])
+PLACE_EPISODE_LENGTH = float(_L["episode_length"])
+PLACE_REACHED_DISTANCE = float(_L["reached_distance"])
+PLACE_OPENED_FAR_DISTANCE = float(_L["opened_far_distance"])
+_LR = dict(_L["rewards"])
+PLACE_TABLE_MARGIN = float(_LR.pop("table_margin"))
+PLACE_TABLE_DEPTH = float(_LR.pop("table_depth"))
+PLACE_CUBE_MARGIN = float(_LR.pop("cube_margin"))
+PLACE_CUBE_ON_TABLE = float(_LR.pop("cube_on_table"))
+PLACE_OPENED_EARLY_START = float(_LR.pop("opened_early_start"))
+PLACE_FLIP_START = float(_LR.pop("gripper_flip_start"))
+PLACE_PENALTY_RAMP = int(_LR.pop("penalty_ramp_steps"))
+PLACE_REWARDS = {k: float(v) for k, v in _LR.items()}

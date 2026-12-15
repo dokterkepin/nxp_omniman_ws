@@ -12,6 +12,8 @@ Joints that exist only in simulation are mapped to real joints with joint_aliase
 
 Safety:
   * does nothing until ~/enable is called with true; false stops it, the arm holds its position.
+    Enabling again is a full restart: the old cube and the old actions are forgotten, the arm goes
+    home with the gripper open, and the policy waits for a new reading of the cube.
   * joint states older than joint_state_timeout stop the output.
   * joint speed is limited by the policy action, velocity_scale lowers it further.
   * move_to_start: on enable, first move the arm to the pose the training started from, slowly
@@ -110,6 +112,7 @@ class PolicyNode(Node):
 
         self.q = self.qd = self.q_stamp = None
         self.inputs: dict[str, Input] = {}
+        self.enabled_at = None  # inputs published before this are old
         self.state = "disabled"
         self.hold = None  # arm targets while moving to the start pose
         self.gripper_closed = None  # last gripper command sent
@@ -180,6 +183,8 @@ class PolicyNode(Node):
                 f"cannot transform {name} to {self.base_frame}: {exc}", throttle_duration_sec=2.0
             )
             return
+        if self.enabled_at is not None and Time.from_msg(msg.header.stamp) < self.enabled_at:
+            return  # published before the last enable: the cube of the run before
         p = msg.pose.position
         value = Input(np.array([p.x, p.y, p.z]), yaw_of(msg.pose.orientation))
         self.get_logger().info(f"new {name} {np.round(value.position, 3).tolist()}")
@@ -193,6 +198,14 @@ class PolicyNode(Node):
         if not self._joints_fresh():
             response.success, response.message = False, "no recent joint_states"
             return response
+        # enable is a full restart: forget the cube and everything the last run left behind, the
+        # policy waits for a new reading of the cube
+        self.inputs = {}
+        self.enabled_at = self.get_clock().now()
+        self.gripper_closed = None
+        self.gripper_stamp = None
+        self.flip_times = []
+        self.runner.reset(self.q)
         if self.move_to_start:
             self.hold = np.array([self.q[j] for j in self.arm_joints])
             self._send_gripper(False)
