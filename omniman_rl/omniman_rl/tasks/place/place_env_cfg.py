@@ -35,6 +35,7 @@ from omniman_rl.tasks.pick.pick_env_cfg import EventCfg as PickEventCfg, PickSce
 from omniman_rl.tasks.scene import BASE_FRONT_X, GRASP_OFFSET, TABLE_GAP
 
 HELD_STATES = str(Path(__file__).parent / "data" / "held_states.npz")
+GOAL_STATE = str(Path(__file__).parent / "data" / "goal_state.npz")
 
 R = cfg.PLACE_REWARDS
 FINGERS = list(OMNIARM_FINGER_JOINTS)
@@ -124,7 +125,7 @@ class ObservationsCfg:
 @configclass
 class EventCfg(PickEventCfg):
     # the pick physics (finger friction, cube mass and friction) stay; the reset puts the arm, the
-    # cube and the table where the pick policy stopped
+    # cube and the table where the pick policy stopped, or (half of them) the arm at the target
     reset_table = None
     reset_arm = None
     reset_object_position = EventTerm(
@@ -132,6 +133,8 @@ class EventCfg(PickEventCfg):
         mode="reset",
         params={
             "path": HELD_STATES,
+            "goal_path": GOAL_STATE,
+            "goal_share": cfg.PLACE_GOAL_START_SHARE,
         },
     )
 
@@ -166,8 +169,8 @@ class RewardsCfg:
         weight=R["position_distance"],
         params={"command_name": "ee_pose"},
     )
-    # a reward in rings (about 17, 6 and 2 degrees) that grows the closer the tilt is to the target
-    # tilt; no cost for a different one, the arm stays free to choose
+    # a reward in rings (about 17 and 6 degrees) that grows the closer the tool is to flat (axis
+    # horizontal, towards the target), and a cost for the angle off flat that grows with training
     orientation = RewTerm(
         func=omni_mdp.orientation_tracking_tanh,
         weight=R["orientation"],
@@ -178,10 +181,10 @@ class RewardsCfg:
         weight=R["orientation_fine"],
         params={"std": 0.1, "command_name": "ee_pose", "asset_cfg": ARM},
     )
-    orientation_precise = RewTerm(
-        func=omni_mdp.orientation_tracking_tanh,
-        weight=R["orientation_precise"],
-        params={"std": 0.03, "command_name": "ee_pose", "asset_cfg": ARM},
+    orientation_distance = RewTerm(
+        func=omni_mdp.orientation_angle_error,
+        weight=cfg.PLACE_ORIENTATION_START,
+        params={"command_name": "ee_pose", "asset_cfg": ARM},
     )
     hold = RewTerm(
         func=omni_mdp.hold_cube_at_goal,
@@ -356,6 +359,14 @@ class TerminationsCfg:
 
 @configclass
 class CurriculumCfg(ApproachCurriculumCfg):
+    orientation_distance = CurrTerm(
+        func=mdp.modify_reward_weight,
+        params={
+            "term_name": "orientation_distance",
+            "weight": R["orientation_distance"],
+            "num_steps": cfg.PLACE_ORIENTATION_RAMP,
+        },
+    )
     # opening early and flipping the gripper start as a small cost and grow to the final one
     opened_early = CurrTerm(
         func=mdp.modify_reward_weight,

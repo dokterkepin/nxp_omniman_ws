@@ -147,11 +147,12 @@ place:  # the place task (Omniarm-Place-v0): full reinforcement learning, a sepa
   # there. The robot side decides when to start it, the policy never
   # goes home by itself. Whether the cube falls after the release does not matter.
   # One fixed target: where the CUBE CENTRE goes, in the base_link frame (x forward, y left, z up), the
-  # spot you note on the real table. The gripper ends pitched down by target_pitch and turned towards the
-  # target (yaw = atan2(y, x)); the policy is told the position and that orientation. The rewards
+  # spot you note on the real table. The gripper ends flat (axis horizontal, target_pitch 0) and turned
+  # towards the target (yaw = atan2(y, x)); the policy is told the position and that orientation. The rewards
   # follow the cube; the point between the pads (cube_in_gripper along the gripper) has to end on it.
-  target: [0.30, 0.0, 0.24]
-  target_pitch: 35.0  # degrees: the tool axis pitched down from horizontal. Chosen by a scan of targets and tilts for the easiest reach from the real pick end poses: this one has the arm furthest from its joint limits (0.8 rad) and 84 mm above the table
+  target: [0.383, 0.197, 0.265]
+  target_pitch: 0.0  # degrees: the tool axis pitched down from horizontal: flat, towards the target
+  goal_start_share: 0.0  # the share of episodes that start with the arm already at the target, holding the cube (needs tasks/place/data/goal_state.npz; 0 = every episode starts from the pick end)
   cube_in_gripper: [0.005, 0.0, 0.037]  # m, where the held cube centre is in the ee_link frame (mean of the pick v4 grasps): ee_link has to end this far before the cube goal
   gripper_closed_sim: [-0.005, 0.005]  # the close command, the same as the pick task: the cube stops the fingers
   finger_held: 0.012  # m: the left finger wider than this counts as opening (on the cube it sits at 0.0065 to 0.0125 after the pick v4 grasp, open is 0.019)
@@ -171,15 +172,17 @@ place:  # the place task (Omniarm-Place-v0): full reinforcement learning, a sepa
     position_coarse: 1.0
     position_fine: 3.0
     position_precise: 5.0
-    position_distance: -40.0  # per metre away, never goes flat
-    orientation: 0.3  # reward in rings (about 17, 6 and 2 degrees off) for the tool being at the target tilt; the closer the tilt, the more it pays; no cost for another tilt
-    orientation_fine: 0.6
-    orientation_precise: 1.2
+    position_distance: -8.0  # per metre away, never goes flat
+    orientation: 0.5  # reward in rings (about 17 and 6 degrees off) for the tool being flat (axis horizontal, towards the target); the closer, the more it pays
+    orientation_fine: 0.5
+    orientation_distance: -4.0  # per radian off flat; starts at orientation_distance_start and grows to this over orientation_ramp_steps
+    orientation_distance_start: -0.5
+    orientation_ramp_steps: 12000  # environment steps: 500 iterations
     hold: 0.0  # off: position and progress already pay for getting there
-    released_near: 100.0  # the open gripper AND the cube dropped out of it, a small pull the closer to the target (full at the target, none at release_scale away). Nothing for opening far away: that paid the policy to open at the start
-    released_ring_outer: 200.0  # the open gripper within reached_distance (2 cm) of the target, every step
-    released_ring_inner: 300.0  # on top: within ring_inner (1 cm)
-    released_peak: 500.0  # on top: rising in a straight line from 0 at ring_inner to full at exactly the target
+    released_near: 30.0  # the open gripper AND the cube dropped out of it, a small pull the closer to the target (full at the target, none at release_scale away). Nothing for opening far away: that paid the policy to open at the start
+    released_ring_outer: 60.0  # the open gripper within reached_distance (2 cm) of the target, every step
+    released_ring_inner: 90.0  # on top: within ring_inner (1 cm)
+    released_peak: 150.0  # on top: rising in a straight line from 0 at ring_inner to full at exactly the target
     moving_after_release: -50.0  # the arm moving after the cube dropped out of the open gripper: it stays still once it let go
     opened_early: -30.0  # gripper open while not at the target yet, every step
     opened_early_start: -3.0  # opened_early and gripper_flip start at these small weights, so the policy dares to try opening, and grow to the final ones above (a -30 start taught it never to open)

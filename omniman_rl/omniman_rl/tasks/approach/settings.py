@@ -121,6 +121,7 @@ PICK_RESUME = os.environ.get("PICK_RESUME", "") == "1"
 _L = _S["place"]
 PLACE_TARGET_LOW = PLACE_TARGET_HIGH = _pair(_L["target"])  # one fixed target
 PLACE_TARGET_PITCH = math.radians(float(_L["target_pitch"]))
+PLACE_GOAL_START_SHARE = float(_L["goal_start_share"])
 PLACE_CUBE_IN_GRIPPER = _pair(_L["cube_in_gripper"])
 PLACE_GRIPPER_CLOSED = _pair(_L["gripper_closed_sim"])
 PLACE_FINGER_HELD = float(_L["finger_held"])
@@ -144,4 +145,6 @@ PLACE_CUBE_ON_TABLE = float(_LR.pop("cube_on_table"))
 PLACE_OPENED_EARLY_START = float(_LR.pop("opened_early_start"))
 PLACE_FLIP_START = float(_LR.pop("gripper_flip_start"))
 PLACE_PENALTY_RAMP = int(_LR.pop("penalty_ramp_steps"))
+PLACE_ORIENTATION_START = float(_LR.pop("orientation_distance_start"))
+PLACE_ORIENTATION_RAMP = int(_LR.pop("orientation_ramp_steps"))
 PLACE_REWARDS = {k: float(v) for k, v in _LR.items()}
