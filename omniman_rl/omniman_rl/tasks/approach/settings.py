@@ -119,9 +119,8 @@ PICK_RESUME = os.environ.get("PICK_RESUME", "") == "1"
 
 # place task
 _L = _S["place"]
-PLACE_TARGET_LOW = PLACE_TARGET_HIGH = _pair(_L["target"])  # one fixed target
+PLACE_TARGETS = tuple(_pair(t) for t in _L["targets"])  # the spots, one per episode
 PLACE_TARGET_PITCH = math.radians(float(_L["target_pitch"]))
-PLACE_GOAL_START_SHARE = float(_L["goal_start_share"])
 PLACE_CUBE_IN_GRIPPER = _pair(_L["cube_in_gripper"])
 PLACE_GRIPPER_CLOSED = _pair(_L["gripper_closed_sim"])
 PLACE_FINGER_HELD = float(_L["finger_held"])
@@ -130,12 +129,13 @@ PLACE_MOVING_SPEED = float(_L["moving_speed"])
 PLACE_DWELL_DISTANCE = float(_L["dwell_distance"])
 PLACE_DWELL_GRACE = int(_L["dwell_grace_steps"])
 PLACE_DWELL_RAMP = int(_L["dwell_ramp_steps"])
-PLACE_HELD_DISTANCE = float(_L["progress_held_distance"])
-PLACE_RELEASE_SCALE = float(_L["release_scale"])
 PLACE_RING_INNER = float(_L["ring_inner"])
 PLACE_CUBE_FREE_DISTANCE = float(_L["cube_free_distance"])
 PLACE_EPISODE_LENGTH = float(_L["episode_length"])
-PLACE_REACHED_DISTANCE = float(_L["reached_distance"])
+PLACE_REGRESS_MARGIN = float(_L["regress_margin"])
+PLACE_STALL_MIN_GAIN = float(_L["stall_min_gain"])
+PLACE_STALL_GRACE = int(_L["stall_grace_steps"])
+PLACE_STALL_RAMP = int(_L["stall_ramp_steps"])
 PLACE_OPENED_FAR_DISTANCE = float(_L["opened_far_distance"])
 _LR = dict(_L["rewards"])
 PLACE_TABLE_MARGIN = float(_LR.pop("table_margin"))
@@ -146,5 +146,7 @@ PLACE_OPENED_EARLY_START = float(_LR.pop("opened_early_start"))
 PLACE_FLIP_START = float(_LR.pop("gripper_flip_start"))
 PLACE_PENALTY_RAMP = int(_LR.pop("penalty_ramp_steps"))
 PLACE_ORIENTATION_START = float(_LR.pop("orientation_distance_start"))
+PLACE_STALLED_START = float(_LR.pop("stalled_start"))
+PLACE_STALLED_RAMP_STEPS = int(_LR.pop("stalled_ramp_steps"))
 PLACE_ORIENTATION_RAMP = int(_LR.pop("orientation_ramp_steps"))
 PLACE_REWARDS = {k: float(v) for k, v in _LR.items()}

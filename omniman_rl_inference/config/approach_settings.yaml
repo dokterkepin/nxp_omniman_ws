@@ -146,58 +146,63 @@ place:  # the place task (Omniarm-Place-v0): full reinforcement learning, a sepa
   # v4 (tasks/place/data/held_states.npz). It lifts the cube, flies to a target, pitched down, and opens
   # there. The robot side decides when to start it, the policy never
   # goes home by itself. Whether the cube falls after the release does not matter.
-  # One fixed target: where the CUBE CENTRE goes, in the base_link frame (x forward, y left, z up), the
+  # The targets (one of them per episode): where the CUBE CENTRE goes, in the base_link frame (x forward, y left, z up), the
   # spot you note on the real table. The gripper ends flat (axis horizontal, target_pitch 0) and turned
   # towards the target (yaw = atan2(y, x)); the policy is told the position and that orientation. The rewards
   # follow the cube; the point between the pads (cube_in_gripper along the gripper) has to end on it.
-  target: [0.383, 0.197, 0.265]
+  # two targets, one per episode, both reachable with a flat tool and 93 mm above the table: the first is 1 rad from every joint limit, the second is nearer the robot and 0.5 rad from the nearest limit
+  targets: [[0.383, 0.197, 0.265], [0.34, -0.15, 0.265]]
   target_pitch: 0.0  # degrees: the tool axis pitched down from horizontal: flat, towards the target
-  goal_start_share: 0.0  # the share of episodes that start with the arm already at the target, holding the cube (needs tasks/place/data/goal_state.npz; 0 = every episode starts from the pick end)
   cube_in_gripper: [0.005, 0.0, 0.037]  # m, where the held cube centre is in the ee_link frame (mean of the pick v4 grasps): ee_link has to end this far before the cube goal
   gripper_closed_sim: [-0.005, 0.005]  # the close command, the same as the pick task: the cube stops the fingers
   finger_held: 0.012  # m: the left finger wider than this counts as opening (on the cube it sits at 0.0065 to 0.0125 after the pick v4 grasp, open is 0.019)
   episode_length: 12.0  # s (it has to lift the cube first)
-  reached_distance: 0.02  # m from the target counts as reached
-  opened_far_distance: 0.02  # m: open with ee_link farther than this from the target is "too early"
+  stall_min_gain: 0.001  # m: the cube has to get this much nearer than its nearest so far to count as getting nearer
+  stall_grace_steps: 30  # control steps (30 per second): one second without getting nearer is free
+  stall_ramp_steps: 60  # then the cost rises to its full size over two more seconds
+  regress_margin: 0.003  # m: the cube may drift this far back from the nearest it has been to the goal before going back out costs
+  opened_far_distance: 0.04  # m: open with ee_link farther than this from the target is "too early"
   cube_free_distance: 0.045  # m: the cube this far from the point between the pads has dropped out: only then a release pays (held it sits 1.5 to 2.7 cm away)
-  ring_inner: 0.01  # m: the inner release ring, and where the peak release reward reaches 0
-  release_scale: 0.1  # m: the release bonus falls in a straight line from the target to this distance
+  ring_inner: 0.03  # m: the inner release ring, and where the peak release reward reaches 0
   dwell_distance: 0.03  # m: the cube this close to its goal counts as "near the target"
   dwell_grace_steps: 45  # control steps (30 per second): 1.5 s of waiting is free
   dwell_ramp_steps: 90  # then the cost rises over 3 s
   moving_speed: 0.15  # rad/s (all 6 arm joints together): moving this fast counts fully (near the goal, and after the release)
   lift_height: 0.03  # m of the cube bottom above the table for the full lift reward
-  progress_held_distance: 0.05  # m: the cube this close to the point between the pads is in the gripper
   rewards:
-    position_coarse: 1.0
-    position_fine: 3.0
-    position_precise: 5.0
-    position_distance: -8.0  # per metre away, never goes flat
+    position_coarse: 1.0  # the cube near its goal (about 10 cm): a weak pull that only shows the arm which way the target is
+    stalled: -2.0  # per second at full size: the cube stopped getting nearer its goal and is not within ring_inner of it. Grows to this from stalled_start
+    stalled_start: -1.0
+    stalled_ramp_steps: 12000  # environment steps: 500 iterations
+    regress: -20.0  # per metre the cube is farther from the goal than the nearest it has been so far this episode (less regress_margin): once near, it cannot go back out
+    position_distance: -20.0  # per metre the cube is from its goal, linear: the same pull at 10 cm as at 1 cm, so the arm never sits on a flat part of the reward (-1.2 per second at 6 cm)
+    position_mid: 4.0  # the cube within about 3 cm of the goal (3 cm scale): a slope between the weak 10 cm pull and the 1 cm reward, so the arm has something to follow from 6 cm in
+    position_fine: 10.0  # the cube within about 2 mm of the goal (2 mm scale): the precision phase, the cube stays held
+    position_precise: 5.0  # the cube within about 1 cm of the goal (7 mm scale); nothing pays for being nearer than that
     orientation: 0.5  # reward in rings (about 17 and 6 degrees off) for the tool being flat (axis horizontal, towards the target); the closer, the more it pays
     orientation_fine: 0.5
-    orientation_distance: -4.0  # per radian off flat; starts at orientation_distance_start and grows to this over orientation_ramp_steps
+    orientation_distance: -2.0  # per radian off flat; starts at orientation_distance_start and grows to this over orientation_ramp_steps
     orientation_distance_start: -0.5
     orientation_ramp_steps: 12000  # environment steps: 500 iterations
-    hold: 0.0  # off: position and progress already pay for getting there
-    released_near: 30.0  # the open gripper AND the cube dropped out of it, a small pull the closer to the target (full at the target, none at release_scale away). Nothing for opening far away: that paid the policy to open at the start
-    released_ring_outer: 60.0  # the open gripper within reached_distance (2 cm) of the target, every step
-    released_ring_inner: 90.0  # on top: within ring_inner (1 cm)
-    released_peak: 150.0  # on top: rising in a straight line from 0 at ring_inner to full at exactly the target
-    moving_after_release: -50.0  # the arm moving after the cube dropped out of the open gripper: it stays still once it let go
+    hold: 0.0  # off
+    opening_near: 20.0  # the gripper opening while the cube is within about 3 cm of the goal (3 cm scale): pays for starting to open at the goal, before the cube has dropped
+    released_ring_inner: 90.0  # opening phase on: the open gripper with the cube dropped, the CUBE within ring_inner (1 cm) of the target, every step
+    released_peak: 150.0  # opening phase on: on top: rising in a straight line from 0 at 1 cm to full with the cube exactly on the target
+    moving_after_release: -50.0  # opening phase on: the arm moving after the cube dropped out of the open gripper: it stays still once it let go
     opened_early: -30.0  # gripper open while not at the target yet, every step
-    opened_early_start: -3.0  # opened_early and gripper_flip start at these small weights, so the policy dares to try opening, and grow to the final ones above (a -30 start taught it never to open)
+    opened_early_start: -3.0  # opening phase: small at first so the policy dares to try opening; opened_early and gripper_flip start at these small weights, so the policy dares to try opening, and grow to the final ones above (a -30 start taught it never to open)
     gripper_flip_start: -0.5
     penalty_ramp_steps: 36000  # environment steps (24 per training iteration): 1500 iterations
     gripper_flip: -5.0  # the gripper command changes sign (open/close), per change: jitter
-    progress: 300.0  # per metre the cube (held in the gripper) gets nearer the target in one step, and minus that going away
     near_goal_speed: -5.0  # the arm moving while the held cube is within dwell_distance of the goal: swinging around it costs a little
-    dwell: -10.0  # holding the cube near the goal too long: 0 for dwell_grace_steps, then rising to this over dwell_ramp_steps (a small nudge to let go)
+    dwell: -10.0  # opening phase on: holding the cube near the goal too long: 0 for dwell_grace_steps, then rising to this over dwell_ramp_steps (a small nudge to let go)
     cube_lifted: 1.0  # the cube carried clear of the table: 0 on it, full at lift_height above it
     cube_pressed: -300.0  # per metre the cube is pressed into the table (-2000 was 15 times the reach reward: the policy stood still)
     cube_dragged: -10.0  # per m/s the cube slides along the table while it is still on it
     cube_margin: 0.003  # m the cube bottom may sink below the table top before the penalty starts
     cube_on_table: 0.005  # m: the cube bottom this close to the table top counts as on the table
     table_touch: -300.0
+    placed: 6000.0  # one-time bonus (about +200 after the step-time scaling) when the cube is let go at the goal: dropped out of the open gripper within ring_inner of it. It ends the episode, so holding the cube there for the rest of it cannot pay more
     table_lost: -6000.0  # ends the episode; a termination is scaled by the step time (-6000 is about -200). It must cost more than staying alive far from the target, or the policy ends the episode on purpose
     table_margin: 0.002  # m above the table top where the penalty starts
     table_depth: 0.008  # m into the table, the episode ends

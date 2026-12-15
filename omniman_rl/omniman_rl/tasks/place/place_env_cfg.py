@@ -35,7 +35,6 @@ from omniman_rl.tasks.pick.pick_env_cfg import EventCfg as PickEventCfg, PickSce
 from omniman_rl.tasks.scene import BASE_FRONT_X, GRASP_OFFSET, TABLE_GAP
 
 HELD_STATES = str(Path(__file__).parent / "data" / "held_states.npz")
-GOAL_STATE = str(Path(__file__).parent / "data" / "goal_state.npz")
 
 R = cfg.PLACE_REWARDS
 FINGERS = list(OMNIARM_FINGER_JOINTS)
@@ -56,15 +55,14 @@ class CommandsCfg:
         body_name="ee_link",
         resampling_time_range=(1.0e6, 1.0e6),  # one target per episode
         debug_vis=True,
-        target_low=cfg.PLACE_TARGET_LOW,
-        target_high=cfg.PLACE_TARGET_HIGH,
+        targets=cfg.PLACE_TARGETS,
         cube_offset=cfg.PLACE_CUBE_IN_GRIPPER,
         target_pitch=cfg.PLACE_TARGET_PITCH,
         # where the target can be: the robot side checks the target against it
         ranges=mdp.UniformPoseCommandCfg.Ranges(
-            pos_x=(cfg.PLACE_TARGET_LOW[0], cfg.PLACE_TARGET_HIGH[0]),
-            pos_y=(cfg.PLACE_TARGET_LOW[1], cfg.PLACE_TARGET_HIGH[1]),
-            pos_z=(cfg.PLACE_TARGET_LOW[2], cfg.PLACE_TARGET_HIGH[2]),
+            pos_x=(min(t[0] for t in cfg.PLACE_TARGETS), max(t[0] for t in cfg.PLACE_TARGETS)),
+            pos_y=(min(t[1] for t in cfg.PLACE_TARGETS), max(t[1] for t in cfg.PLACE_TARGETS)),
+            pos_z=(min(t[2] for t in cfg.PLACE_TARGETS), max(t[2] for t in cfg.PLACE_TARGETS)),
             roll=(0.0, 0.0),
             pitch=(0.0, 0.0),
             yaw=(0.0, 0.0),
@@ -125,7 +123,7 @@ class ObservationsCfg:
 @configclass
 class EventCfg(PickEventCfg):
     # the pick physics (finger friction, cube mass and friction) stay; the reset puts the arm, the
-    # cube and the table where the pick policy stopped, or (half of them) the arm at the target
+    # cube and the table where the pick policy stopped
     reset_table = None
     reset_arm = None
     reset_object_position = EventTerm(
@@ -133,8 +131,6 @@ class EventCfg(PickEventCfg):
         mode="reset",
         params={
             "path": HELD_STATES,
-            "goal_path": GOAL_STATE,
-            "goal_share": cfg.PLACE_GOAL_START_SHARE,
         },
     )
 
@@ -148,26 +144,59 @@ GRIPPER_ARGS = {
 
 @configclass
 class RewardsCfg:
-    # getting the cube there: coarse, fine and to the millimetre, plus a pull that never goes flat
+    # one weak pull towards the goal (about 10 cm), on the cube: it only shows the arm which
+    # way the
+    # target is. The rewards that matter are within 1 cm
     position_coarse = RewTerm(
         func=omni_mdp.cube_goal_error_tanh,
         weight=R["position_coarse"],
         params={"std": 0.1, "command_name": "ee_pose"},
     )
+    # once the cube has been near the goal, going back out costs: the distance beyond the
+    # nearest it
+    # has been to it so far in the episode
+    regress = RewTerm(
+        func=omni_mdp.RegressFromBest,
+        weight=R["regress"],
+        params={"command_name": "ee_pose", "margin": cfg.PLACE_REGRESS_MARGIN},
+    )
+    # it has to keep getting nearer: every step without a new nearest distance counts, and after a
+    # second the cost grows. Not counted once the cube is within 1 cm of the goal
+    stalled = RewTerm(
+        func=omni_mdp.StalledAwayFromGoal,
+        weight=cfg.PLACE_STALLED_START,
+        params={
+            "command_name": "ee_pose",
+            "min_gain": cfg.PLACE_STALL_MIN_GAIN,
+            "grace": cfg.PLACE_STALL_GRACE,
+            "ramp": cfg.PLACE_STALL_RAMP,
+            "exempt": cfg.PLACE_RING_INNER,
+        },
+    )
+    # a straight-line cost on the distance: the same pull at 10 cm as at 1 cm
+    position_distance = RewTerm(
+        func=omni_mdp.cube_goal_error,
+        weight=R["position_distance"],
+        params={"command_name": "ee_pose"},
+    )
+    # a slope between the weak pull and the 1 cm reward (about 3 cm scale), so the arm has
+    # something to
+    # follow from 6 cm in
+    position_mid = RewTerm(
+        func=omni_mdp.cube_goal_error_tanh,
+        weight=R["position_mid"],
+        params={"std": 0.03, "command_name": "ee_pose"},
+    )
+    # the cube at the goal to the millimetre: nothing pays for being nearer than that
     position_fine = RewTerm(
         func=omni_mdp.cube_goal_error_tanh,
         weight=R["position_fine"],
-        params={"std": 0.02, "command_name": "ee_pose"},
+        params={"std": 0.002, "command_name": "ee_pose"},
     )
     position_precise = RewTerm(
         func=omni_mdp.cube_goal_error_tanh,
         weight=R["position_precise"],
         params={"std": 0.007, "command_name": "ee_pose"},
-    )
-    position_distance = RewTerm(
-        func=omni_mdp.cube_goal_error,
-        weight=R["position_distance"],
-        params={"command_name": "ee_pose"},
     )
     # a reward in rings (about 17 and 6 degrees) that grows the closer the tool is to flat (axis
     # horizontal, towards the target), and a cost for the angle off flat that grows with training
@@ -192,33 +221,11 @@ class RewardsCfg:
         params={"std": 0.01, "command_name": "ee_pose", "joint_cfg": ARM_JOINTS},
     )
 
-    # a release (the gripper open AND the cube dropped out of it) pays more the closer to the
-    # target: a pull over release_scale, 2 cm and 1 cm rings, a peak at 0 offset.
+    # a release (the gripper open AND the cube dropped out of it) pays only with the CUBE
+    # within 1 cm
+    # of the target, and most at exactly the target (a peak that rises in a straight line from
+    # 1 cm).
     # Opening before the target costs
-    released_near = RewTerm(
-        func=omni_mdp.released_near_target,
-        weight=R["released_near"],
-        params={
-            "command_name": "ee_pose",
-            "scale": cfg.PLACE_RELEASE_SCALE,
-            "asset_cfg": ARM,
-            "grasp_offset": GRASP_OFFSET,
-            "free_distance": cfg.PLACE_CUBE_FREE_DISTANCE,
-            **GRIPPER_ARGS,
-        },
-    )
-    released_ring_outer = RewTerm(
-        func=omni_mdp.released_at_target,
-        weight=R["released_ring_outer"],
-        params={
-            "command_name": "ee_pose",
-            "distance": cfg.PLACE_REACHED_DISTANCE,
-            "asset_cfg": ARM,
-            "grasp_offset": GRASP_OFFSET,
-            "free_distance": cfg.PLACE_CUBE_FREE_DISTANCE,
-            **GRIPPER_ARGS,
-        },
-    )
     released_ring_inner = RewTerm(
         func=omni_mdp.released_at_target,
         weight=R["released_ring_inner"],
@@ -229,6 +236,19 @@ class RewardsCfg:
             "grasp_offset": GRASP_OFFSET,
             "free_distance": cfg.PLACE_CUBE_FREE_DISTANCE,
             **GRIPPER_ARGS,
+        },
+    )
+    # opening the gripper while the cube is within about 3 cm of the goal: the first step
+    # towards a release
+    opening_near = RewTerm(
+        func=omni_mdp.opening_near_goal,
+        weight=R["opening_near"],
+        params={
+            "command_name": "ee_pose",
+            "std": 0.03,
+            "open_value": GRIPPER_ARGS["open_value"],
+            "closed_value": GRIPPER_ARGS["closed_value"],
+            "finger_cfg": LEFT_FINGER,
         },
     )
     released_peak = RewTerm(
@@ -268,17 +288,6 @@ class RewardsCfg:
         },
     )
 
-    # every step the cube gets nearer the target pays, and carrying it clear of the table
-    progress = RewTerm(
-        func=omni_mdp.ProgressToTarget,
-        weight=R["progress"],
-        params={
-            "command_name": "ee_pose",
-            "asset_cfg": ARM,
-            "held_distance": cfg.PLACE_HELD_DISTANCE,
-            "grasp_offset": GRASP_OFFSET,
-        },
-    )
     # swinging around the goal costs a little, and waiting there with the cube held costs a little
     # more every step
     near_goal_speed = RewTerm(
@@ -346,6 +355,15 @@ class RewardsCfg:
         params={"term_keys": "table_pressed"},
     )
 
+    # the cube let go at the goal ends the episode with a one-time bonus (a termination is
+    # scaled by the
+    # step time: 6000 is about +200), more than holding it there for the rest of the episode pays
+    placed = RewTerm(
+        func=mdp.is_terminated_term,
+        weight=R["placed"],
+        params={"term_keys": "cube_placed"},
+    )
+
     action_rate = RewTerm(func=mdp.action_rate_l2, weight=-1e-4)
     action_limit = RewTerm(func=omni_mdp.action_out_of_range, weight=-1e-2)
     joint_vel = RewTerm(func=mdp.joint_vel_l2, weight=-1e-4, params={"asset_cfg": ARM_JOINTS})
@@ -355,10 +373,31 @@ class RewardsCfg:
 class TerminationsCfg:
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
     table_pressed = DoneTerm(func=omni_mdp.table_pressed, params={"depth": cfg.PLACE_TABLE_DEPTH})
+    cube_placed = DoneTerm(
+        func=omni_mdp.cube_placed,
+        params={
+            "command_name": "ee_pose",
+            "distance": cfg.PLACE_RING_INNER,
+            "asset_cfg": ARM,
+            "grasp_offset": GRASP_OFFSET,
+            "free_distance": cfg.PLACE_CUBE_FREE_DISTANCE,
+            **GRIPPER_ARGS,
+        },
+    )
 
 
 @configclass
 class CurriculumCfg(ApproachCurriculumCfg):
+    # the cost for not getting nearer starts small and grows (a big one from the start stops
+    # learning)
+    stalled = CurrTerm(
+        func=mdp.modify_reward_weight,
+        params={
+            "term_name": "stalled",
+            "weight": R["stalled"],
+            "num_steps": cfg.PLACE_STALLED_RAMP_STEPS,
+        },
+    )
     orientation_distance = CurrTerm(
         func=mdp.modify_reward_weight,
         params={

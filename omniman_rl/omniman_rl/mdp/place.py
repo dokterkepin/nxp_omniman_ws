@@ -21,8 +21,8 @@ if TYPE_CHECKING:
 
 
 class PlaceTargetCommand(UniformPoseCommand):
-    """The place target: where the CUBE centre goes, a point in a box (a single point when
-    low == high), with the tool axis pitched down by `target_pitch` and turned towards the target,
+    """The place target: where the CUBE centre goes, one of a few spots chosen per episode,
+    with the tool axis pitched down by `target_pitch` and turned towards the target,
     as seen from the base. The policy is told the position and that orientation. The held cube sits
     `cube_offset` (in the ee_link frame) from ee_link, so the point between the pads, that offset
     along the gripper as it is, has to end on the goal."""
@@ -39,9 +39,9 @@ class PlaceTargetCommand(UniformPoseCommand):
         else:
             ids = torch.as_tensor(env_ids, device=self.device)
         n = len(ids)
-        low = torch.tensor(self.cfg.target_low, device=self.device)
-        high = torch.tensor(self.cfg.target_high, device=self.device)
-        point = low + (high - low) * torch.rand(n, 3, device=self.device)
+        targets = torch.tensor(self.cfg.targets, device=self.device)
+        index = torch.randint(0, len(targets), (n,), device=self.device)
+        point = targets[index]
         self.pose_command_b[ids, :3] = point
         pitch = torch.full((n,), self.cfg.target_pitch, device=self.device)
         yaw = torch.atan2(point[:, 1], point[:, 0])
@@ -69,8 +69,8 @@ class PlaceTargetCommand(UniformPoseCommand):
 class PlaceTargetCommandCfg(UniformPoseCommandCfg):
     class_type: type = PlaceTargetCommand
 
-    target_low: tuple[float, float, float] = (0.30, 0.18, 0.22)
-    target_high: tuple[float, float, float] = (0.30, 0.18, 0.22)
+    # the spots the cube can be sent to (x, y, z of its centre); one of them per episode
+    targets: tuple = ((0.30, 0.18, 0.22),)
     # where the held cube centre is in the ee_link frame (measured on the pick v4 grasps)
     cube_offset: tuple[float, float, float] = (0.005, 0.0, 0.037)
     # the tool axis pitched down from horizontal (rad), turned towards the target
@@ -185,11 +185,45 @@ def released_at_target(
     grasp_offset: float,
     free_distance: float,
 ) -> torch.Tensor:
-    """1 with the gripper open, the cube out of it, and the point between the pads within
-    `distance` of the goal."""
-    near = _target_distance(env, command_name, asset_cfg) < distance
+    """1 with the gripper open, the cube out of it, and the CUBE within `distance` of the goal."""
+    near = cube_goal_error(env, command_name) < distance
     free = _cube_free(env, asset_cfg, grasp_offset, free_distance)
     return near.float() * free * _open_fraction(env, finger_cfg, open_value, closed_value)
+
+
+def cube_placed(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    distance: float,
+    open_value: float,
+    closed_value: float,
+    asset_cfg: SceneEntityCfg,
+    finger_cfg: SceneEntityCfg,
+    grasp_offset: float,
+    free_distance: float,
+) -> torch.Tensor:
+    """True once the cube is let go at the goal: out of the open gripper, within `distance`."""
+    return (
+        released_at_target(
+            env, command_name, distance, open_value, closed_value, asset_cfg, finger_cfg,
+            grasp_offset, free_distance,
+        )
+        > 0.5
+    )
+
+
+def opening_near_goal(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    std: float,
+    open_value: float,
+    closed_value: float,
+    finger_cfg: SceneEntityCfg,
+) -> torch.Tensor:
+    """The gripper opening (0 to 1) while the CUBE is near the goal: (1 - tanh(distance / std))
+    times the open fraction. Pays for starting to open at the goal, before the cube has dropped."""
+    near = 1.0 - torch.tanh(cube_goal_error(env, command_name) / std)
+    return near * _open_fraction(env, finger_cfg, open_value, closed_value)
 
 
 def released_near_target(
@@ -203,9 +237,9 @@ def released_near_target(
     grasp_offset: float,
     free_distance: float,
 ) -> torch.Tensor:
-    """The open fraction once the cube has dropped out, scaled by how close the point between the
-    pads is to the goal: 1 at the goal, falling in a straight line to 0 at `scale` metres away."""
-    near = 1.0 - (_target_distance(env, command_name, asset_cfg) / scale).clamp(0.0, 1.0)
+    """The open fraction once the cube has dropped out, scaled by how close the CUBE is to the
+    goal: 1 at the goal, falling in a straight line to 0 at `scale` metres away."""
+    near = 1.0 - (cube_goal_error(env, command_name) / scale).clamp(0.0, 1.0)
     free = _cube_free(env, asset_cfg, grasp_offset, free_distance)
     return near * free * _open_fraction(env, finger_cfg, open_value, closed_value)
 
@@ -269,45 +303,70 @@ def cube_lifted(
     return (above / height).clamp(0.0, 1.0)
 
 
-class ProgressToTarget(ManagerTermBase):
-    """The distance the CUBE got closer to its goal since the last step, while it is in the
-    gripper (within `held_distance` of the point between the pads). Getting nearer pays, moving
-    away costs the same: the sum over an episode is the net distance gained."""
+class RegressFromBest(ManagerTermBase):
+    """How far (m) the cube is from its goal beyond the nearest it has been to it so far in the
+    episode, less `margin`: once the cube has got near, going back out costs. Use a negative
+    weight. The nearest point is kept per episode, so the cost never relaxes."""
 
     def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
-        self._previous = self._distance(env)
-
-    def _distance(self, env: ManagerBasedRLEnv) -> torch.Tensor:
-        return cube_goal_error(env, self.cfg.params["command_name"])
+        self._best = torch.full((env.num_envs,), float("inf"), device=env.device)
 
     def reset(self, env_ids=None):
-        distance = self._distance(self._env)
         if env_ids is None:
-            self._previous = distance
+            self._best[:] = float("inf")
         else:
-            self._previous[env_ids] = distance[env_ids]
+            self._best[env_ids] = float("inf")
 
     def __call__(
         self,
         env: ManagerBasedRLEnv,
         command_name: str,
-        asset_cfg: SceneEntityCfg,
-        held_distance: float,
-        grasp_offset: float,
+        margin: float,
         object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
     ) -> torch.Tensor:
-        from .rewards import grasp_point_w
+        distance = cube_goal_error(env, command_name, object_cfg)
+        self._best = torch.minimum(self._best, distance)
+        return (distance - self._best - margin).clamp(min=0.0)
 
-        distance = self._distance(env)
-        # the arm cannot move farther than this in one step: a jump is a reset, not progress
-        gained = (self._previous - distance).clamp(-0.03, 0.03)
-        self._previous = distance
-        robot = env.scene[asset_cfg.name]
-        pads = grasp_point_w(robot, asset_cfg.body_ids[0], grasp_offset)
-        cube = env.scene[object_cfg.name].data.root_pos_w.torch
-        held = torch.norm(cube - pads, dim=1) < held_distance
-        return gained * held.float()
+
+class StalledAwayFromGoal(ManagerTermBase):
+    """The cube has stopped getting nearer to its goal. The nearest it has been is kept per
+    episode; every step it fails to beat that by `min_gain` metres adds to a count, which resets
+    when it does. After `grace` steps the cost rises to 1 over `ramp` more steps. Not counted
+    once the cube is within `exempt` of the goal (it is there). Use a negative weight: staying
+    at one distance, short of the goal, costs more the longer it goes on."""
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._best = torch.full((env.num_envs,), float("inf"), device=env.device)
+        self._since = torch.zeros(env.num_envs, device=env.device)
+
+    def reset(self, env_ids=None):
+        if env_ids is None:
+            self._best[:] = float("inf")
+            self._since[:] = 0.0
+        else:
+            self._best[env_ids] = float("inf")
+            self._since[env_ids] = 0.0
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        command_name: str,
+        min_gain: float,
+        grace: int,
+        ramp: int,
+        exempt: float,
+        object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
+    ) -> torch.Tensor:
+        distance = cube_goal_error(env, command_name, object_cfg)
+        gained = distance < self._best - min_gain
+        first = torch.isinf(self._best)
+        self._best = torch.where(gained | first, distance, self._best)
+        self._since = torch.where(gained | first, torch.zeros_like(self._since), self._since + 1.0)
+        cost = ((self._since - grace) / ramp).clamp(0.0, 1.0)
+        return cost * (distance > exempt).float()
 
 
 class DwellNearTarget(ManagerTermBase):

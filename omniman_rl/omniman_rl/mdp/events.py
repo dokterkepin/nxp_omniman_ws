@@ -105,8 +105,6 @@ def reset_to_held_state(
     env: ManagerBasedEnv,
     env_ids: torch.Tensor,
     path: str,
-    goal_path: str | None = None,
-    goal_share: float = 0.0,
     robot_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
     object_cfg: SceneEntityCfg = SceneEntityCfg("object"),
     table_cfg: SceneEntityCfg = SceneEntityCfg("table"),
@@ -114,9 +112,7 @@ def reset_to_held_state(
     """Start where the pick policy stopped: the arm at the pick spot with the cube held.
 
     Each reset takes one recorded state (arm and finger joints, cube pose, table pose) and
-    writes it. `goal_share` of the resets instead start with the arm already at the target,
-    holding the cube (`goal_path`, made by inverse kinematics for the target), so letting go at
-    the target is something the policy meets from the first step.
+    writes it.
     """
     robot = env.scene[robot_cfg.name]
     cube = env.scene[object_cfg.name]
@@ -132,15 +128,6 @@ def reset_to_held_state(
     joint_pos = states["joint_pos"][pick][:, order]
     cube_pos = states["cube_pos"][pick]
     cube_quat = states["cube_quat"][pick]
-    if goal_path is not None and goal_share > 0.0:
-        goal = _held_states(goal_path, robot.device)
-        from_goal = torch.rand(n, device=robot.device) < goal_share
-        which = torch.randint(0, goal["joint_pos"].shape[0], (n,), device=robot.device)
-        goal_order = [goal["names"].index(name) for name in robot.joint_names]
-        goal_joints = goal["joint_pos"][which][:, goal_order]
-        joint_pos = torch.where(from_goal[:, None], goal_joints, joint_pos)
-        cube_pos = torch.where(from_goal[:, None], goal["cube_pos"][which], cube_pos)
-        cube_quat = torch.where(from_goal[:, None], goal["cube_quat"][which], cube_quat)
     robot.write_joint_position_to_sim_index(position=joint_pos, env_ids=env_ids)
     robot.write_joint_velocity_to_sim_index(velocity=torch.zeros_like(joint_pos), env_ids=env_ids)
 
