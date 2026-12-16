@@ -186,7 +186,9 @@ class PolicyNode(Node):
         if self.enabled_at is not None and Time.from_msg(msg.header.stamp) < self.enabled_at:
             return  # published before the last enable: the cube of the run before
         p = msg.pose.position
-        value = Input(np.array([p.x, p.y, p.z]), yaw_of(msg.pose.orientation))
+        o = msg.pose.orientation
+        # the orientation is kept for pose_command terms (the place target is turned towards it)
+        value = Input(np.array([p.x, p.y, p.z]), yaw_of(o), np.array([o.x, o.y, o.z, o.w]))
         self.get_logger().info(f"new {name} {np.round(value.position, 3).tolist()}")
         self.inputs[name] = value
 

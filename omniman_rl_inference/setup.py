@@ -26,6 +26,7 @@ setup(
             "policy_node = omniman_rl_inference.policy_node:main",
             "aruco_object_node = omniman_rl_inference.aruco_object_node:main",
             "joystick_node = omniman_rl_inference.joystick_node:main",
+            "workflow_node = omniman_rl_inference.workflow_node:main",
         ],
     },
 )
