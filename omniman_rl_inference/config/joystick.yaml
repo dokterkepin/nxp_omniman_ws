@@ -4,4 +4,4 @@ joystick:
   ros__parameters:
     send_button: 0      # A: look for the cube again, then start the policy from the beginning
     stop_button: 1      # B: disable
-    redetect_button: 2  # X: look for the cube again
+    redetect_button: 3  # X: look for the cube again
