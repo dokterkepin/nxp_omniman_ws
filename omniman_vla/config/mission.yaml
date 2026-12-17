@@ -1,0 +1,91 @@
+# Mission settings for the missions built on omniman_vla.mission
+# (pick_place_bt.py is the worked example):
+#
+#   home -> pick_area  (nav2)
+#           align      (visual_align: base correction on what the detector sees)
+#           pick       (policy, until policy_runner sees the arm finished)
+#   ->     place_area  (nav2)
+#           align, place
+#   -> home (nav2)
+#
+# The places (home, pick_area, place_area) are NOT in this file: they live in
+# poses.yaml next to it, so the web UI can save them where the robot really is
+# without rewriting the comments here. The arm settings that decide when a
+# policy run is finished are in policy_runner.yaml, not here.
+
+policies:
+  manipulate:
+    path: /workspace/model/lerobot/omniman_pick_and_place_v5/checkpoints/100000/pretrained_model
+
+settings:
+  # After each nav leg the mission waits for wheel odometry to show the base
+  # has actually stopped, instead of sleeping a fixed time; settle_timeout_s
+  # gives up if it never does.
+  settle_timeout_s: 5.0
+  # "Still" = every odometry speed under these (odometry is never exactly 0).
+  # Raise them a little if a stopped base still reads "did not settle".
+  still_linear: 0.01       # m/s
+  still_angular: 0.02      # rad/s
+
+  # ---- behaviour-tree missions (omniman_vla.mission) ----
+  # How long a step waits for a service (visual_align, policy_runner, the
+  # lock) to appear before failing with "not answering".
+  service_wait_s: 10.0
+  # How often the tree is ticked, seconds.
+  tick_s: 0.1
+  # How often the running step logs one line about what it is waiting for.
+  log_every_s: 2.0
+
+  # ArmPose (arm poses in arm_poses.yaml): how long a move takes, and when to
+  # give up. A move is finished when /arm_controller/controller_state says its
+  # trajectory reached the target AND every arm joint is within arm_tolerance
+  # (rad) of it - a tighter value than the arm's resting error (about 0.003 at
+  # ready1) would never finish.
+  arm_move_s: 3.0
+  arm_tolerance: 0.05
+  arm_timeout_s: 10.0
+
+  # Look (search_align's first pass, without turning): how many detector
+  # frames to see without the target before saying "not seen from here". It
+  # counts frames, not seconds - the detector runs at about 10 frames a second.
+  look_frames: 10
+  # Holding waits for grasp_monitor to agree with what the gripper reads right
+  # now; it fails if they never agree within this long.
+  holding_timeout_s: 5.0
+
+  # ---- elevator trip (building_trip.py) ----
+  # Speed and distance of the straight drive into the elevator.
+  drive_speed: 0.10
+  elevator_drive_m: 1.50
+  # The door is open when the median lidar range within door_half_angle_deg of
+  # straight ahead stays above door_open_ahead_m for door_open_hold_s.
+  door_half_angle_deg: 15.0
+  door_open_ahead_m: 2.0
+  # Inside the car the door is behind: it counts as closed below this.
+  door_open_behind_m: 1.5
+  door_open_hold_s: 0.5
+  # Straight ahead in the scan's own angles (0 when the lidar is not turned).
+  lidar_front_deg: 0.0
+  # After a map switch, how long the robot waits for the cleared costmaps to
+  # fill with the lidar (a closed door shows up) before the next goal is sent.
+  map_switch_settle_s: 3.0
+  # After the robot arrives inside the elevator, how long it stands still
+  # before the map is switched: the door closes and the car sets off.
+  elevator_close_wait_s: 5.0
+
+# Is the gripper holding something? (grasp_monitor.py - read by the node from
+# this file directly; saved edits apply within a second.)
+#   holding = position > closed_empty_position  and  |effort| > holding_min_effort
+# Observed: open 0.019, fully closed -0.013; closed on the cup the fingers
+# never go below -0.002 and the effort reads -20 .. -200; closed on nothing
+# the effort is near 0.
+grasp_monitor:
+  joint_states_topic: /joint_states
+  joint: gripper_prismatic_joint
+  # Below this the fingers closed past where the cup would stop them: empty.
+  closed_empty_position: -0.004
+  # |effort| above this: the servo is pushing against something.
+  holding_min_effort: 2
+  # Both must hold this long before the state changes (no flicker while the
+  # fingers are still moving).
+  stable_s: 0.3

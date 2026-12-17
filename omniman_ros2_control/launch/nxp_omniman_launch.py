@@ -42,23 +42,9 @@ def generate_launch_description():
         description="Use Isaac Sim mock hardware instead of real motors",
     )
 
-    use_joy_arg = DeclareLaunchArgument(
-        "use_joy",
-        default_value="false",
-        description="Start joy + teleop_twist_joy. Set false when driving "
-                    "autonomously to avoid competing /cmd_vel publishers.",
-    )
-
-    use_keyboard_arg = DeclareLaunchArgument(
-        "use_keyboard",
-        default_value="false",
-        description="Start keyboard_teleop. Set false when driving "
-                    "autonomously to avoid competing /cmd_vel publishers.",
-    )
-
     use_trajectory_arg = DeclareLaunchArgument(
         "use_trajectory",
-        default_value="true",
+        default_value="false",
         description="false -> JointGroupPositionController (for MoveIt Servo). "
                     "true  -> JointTrajectoryController (for planned motion / "
                     "PoseTracking trajectory mode).",
@@ -79,19 +65,11 @@ def generate_launch_description():
 
     sim_time = {"use_sim_time": LaunchConfiguration("use_sim")}
 
-    joystick_config = PathJoinSubstitution(
-        [pkg_path, "config", "joystick.yaml"]
-    )
-
     control_node = Node(
         package="controller_manager",
         executable="ros2_control_node",
         parameters=[robot_description, robot_controllers, sim_time],
         output="both",
-        remappings=[
-            ("/mecanum_drive_controller/reference", "/cmd_vel_stamped"),
-            ("/mecanum_drive_controller/reference_unstamped", "/cmd_vel"),
-        ],
     )
 
     robot_state_publisher_node = Node(
@@ -105,12 +83,6 @@ def generate_launch_description():
         package="controller_manager",
         executable="spawner",
         arguments=["joint_state_broadcaster"],
-    )
-
-    mecanum_drive_controller_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["mecanum_drive_controller"],
     )
 
     arm_controller_spawner = Node(
@@ -134,13 +106,6 @@ def generate_launch_description():
     )
 
     # All other controllers wait on joint_state_broadcaster, then spawn in parallel.
-    delay_mecanum_controller = RegisterEventHandler(
-        event_handler=OnProcessExit(
-            target_action=joint_state_broadcaster_spawner,
-            on_exit=[mecanum_drive_controller_spawner],
-        )
-    )
-
     delay_arm_controller = RegisterEventHandler(
         event_handler=OnProcessExit(
             target_action=joint_state_broadcaster_spawner,
@@ -165,33 +130,6 @@ def generate_launch_description():
         )
     )
 
-    joy_node = Node(
-        package="joy_linux",
-        executable="joy_linux_node",
-        name="joy_node",
-        output="screen",
-        parameters=[joystick_config],
-        condition=IfCondition(LaunchConfiguration("use_joy")),
-    )
-
-    teleop_joy_node = Node(
-        package="teleop_twist_joy",
-        executable="teleop_node",
-        parameters=[joystick_config],
-        remappings=[("/cmd_vel", "/cmd_vel_stamped")],
-        condition=IfCondition(LaunchConfiguration("use_joy")),
-    )
-
-    keyboard_node = Node(
-        package="teleop_twist_keyboard",
-        executable="teleop_twist_keyboard",
-        name="keyboard_node",
-        output="screen",
-        prefix="xterm -e",
-        condition=IfCondition(LaunchConfiguration("use_keyboard")),
-        remappings=[("/cmd_vel", "/cmd_vel_stamped")],
-    )
-
     # rviz_node = Node(
     #     package="rviz2",
     #     executable="rviz2",
@@ -205,7 +143,7 @@ def generate_launch_description():
     # )
 
     # move_group hosts the planning pipeline + MoveGroupAction server. Only needed in planning mode
-    move_group_node = Node(
+    move_group_node = Node(  # noqa: F841
         package="moveit_ros_move_group",
         executable="move_group",
         output="screen",
@@ -251,28 +189,35 @@ def generate_launch_description():
             'frame_id': 'camera_optical_frame',
             'camera_info_url': calibration_url,
             'pixel_format': 'yuyv2rgb',
+            # Whitelist the image_transport publisher plugins. Without this,
+            # image_transport loads every plugin it can find, including
+            # compressedDepth, which only handles 16-bit/32-bit depth images
+            # and logs an error on every single rgb8 frame:
+            #   "Compression requires single-channel 32bit-floating point or
+            #    16bit raw depth images (input format is: rgb8)"
+            # Jazzy uses a whitelist (enable_pub_plugins), not a blacklist.
+            'image_raw.enable_pub_plugins': [
+                'image_transport/raw',
+                'image_transport/compressed',
+            ],
         }]
     )
 
-    # Rectify raw camera images using image_proc so that aruco_tracker receives
-    # an undistorted image without triggering the stack-overflow bug in
-    # aruco_opencv 2.4.2's internal undistortion code path.
-    image_throttle = Node(
-        package="topic_tools",
-        executable="throttle",
-        arguments=["messages", "/image_raw", "5.0", "/image_raw_throttled"],
-    )
-
-    image_rectify = Node(
-        package="image_proc",
-        executable="rectify_node",
-        ros_arguments=['--log-level', 'ERROR'],
-        remappings=[
-            ("image",       "/image_raw_throttled"),
-            ("camera_info", "/camera_info"),
-            ("image_rect",  "/image_rect"),
-        ],
-    )
+    # aruco_tracker consumes /image_raw directly.
+    #
+    # The throttle + image_proc/rectify_node chain that used to sit here was
+    # removed: on Jazzy, rectify_node requests a finite DEADLINE QoS on
+    # camera_info that usb_cam (Deadline: Infinite) cannot satisfy, so DDS
+    # never matched them, rectify_node never received camera info, and
+    # /image_rect stayed silent. That left /aruco_detections empty.
+    #
+    # The stack-overflow crash in aruco_opencv's undistortion thread that the
+    # chain originally guarded against is still handled by the two mitigations
+    # on the node below: image_is_rectified=True (the crashing undistortion
+    # path is never entered) and an unlimited stack via the prefix.
+    #
+    # usb_cam already applies camera_calibration.yaml, and detection now runs
+    # at the full 30 fps instead of 5.
 
     aruco_tracker = Node(
         package="aruco_opencv",
@@ -281,7 +226,7 @@ def generate_launch_description():
         output="screen",
         prefix="bash -c 'ulimit -s unlimited; exec \"$@\"' --",
         parameters=[{
-            "cam_base_topic": "image_rect",
+            "cam_base_topic": "image_raw",
             "marker_size": 0.04,
             "marker_dict": "4X4_50",
             "image_is_rectified": True,
@@ -289,31 +234,23 @@ def generate_launch_description():
             "debug_publish_period": 0.0,
         }],
         remappings=[
-            ("/image_rect/camera_info", "/camera_info"),
+            ("/image_raw/camera_info", "/camera_info"),
         ],
     )
 
     return LaunchDescription(
         [
             use_sim_arg,
-            use_joy_arg,
-            use_keyboard_arg,
             use_trajectory_arg,
             control_node,
             robot_state_publisher_node,
             joint_state_broadcaster_spawner,
-            delay_mecanum_controller,
             delay_arm_controller,
             delay_arm_group_position_controller,
             delay_gripper_controller,
-            joy_node,
-            teleop_joy_node,
-            keyboard_node,
-            move_group_node,
+            # move_group_node,
             # rviz_node,
             usb_cam,
-            image_throttle,
-            image_rectify,
             aruco_tracker,
             # rplidar_node
         ]

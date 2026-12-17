@@ -1,0 +1,9 @@
+# aruco_object_node: cube centre and yaw from the ArUco marker on its top face.
+"/**":
+  ros__parameters:
+    detections_topic: /aruco_detections
+    object_topic: /pick_policy/object
+    marker_id: 0
+    marker_to_center: 0.000      # m from the marker (top face) down to the cube centre; 0.025 for the policies trained on the centre. The only place to set it
+    samples: 3
+    base_frame: base_link

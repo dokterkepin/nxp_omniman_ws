@@ -19,7 +19,7 @@ def generate_launch_description():
     pkg_path = FindPackageShare("omniman_description")
     gui = LaunchConfiguration("gui")
 
-    urdf_file = PathJoinSubstitution([pkg_path, "urdf", "omniman.urdf"])
+    urdf_file = PathJoinSubstitution([pkg_path, "urdf", "omniarm.urdf"])
 
     robot_description_content = Command(["cat ", urdf_file])
     robot_description = {"robot_description": robot_description_content}

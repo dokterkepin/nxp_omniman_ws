@@ -6,6 +6,10 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_python REQUIRED)
+
+# The Python library missions import: omniman_vla.mission
+ament_python_install_package(${PROJECT_NAME})
 
 install(DIRECTORY
   urdf
@@ -16,6 +20,19 @@ install(DIRECTORY
 )
 
 install(PROGRAMS
+  # communication: the control lock and the nodes that take part in it
+  communication/control_arbiter.py
+  communication/policy_runner.py
+  communication/visual_align.py
+  communication/grasp_monitor.py
+  # perception: SAM 3 target detector (GPU PC, lerobot_jazzy env)
+  perception/sam_detector.py
+  perception/efficient_sam_detector.py
+  # commander: missions
+  commander/pick_place_bt.py
+  commander/building_trip.py
+  commander/building_b_trip.py
+  commander/test_bt.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

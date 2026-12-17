@@ -1,0 +1,21 @@
+# workflow_node: runs the pick policy, and when it has closed the gripper, the place policy.
+# A = start (look for the cube, then pick, then place), B = stop, X = look for the cube again.
+# No sensor is checked: the switch follows the gripper commands of the two policies.
+workflow:
+  ros__parameters:
+    # where the cube goes (cube centre, x y z in the base_link frame, m). The place policy was
+    # trained on two targets: this one (left, y > 0) and [0.34, -0.15, 0.265] (right, y < 0).
+    # It is read when the place starts.
+    place_target: [0.383, 0.197, 0.265]
+
+    # seconds from the pick policy closing the gripper to the place policy starting (0 = at once),
+    # and from the place policy opening the gripper to stopping it
+    switch_delay: 1.0
+    release_delay: 1.0
+
+    pick_enable_service: /pick_policy/enable
+    place_enable_service: /place_policy/enable
+    pick_gripper_topic: /pick_policy/gripper_closed
+    place_gripper_topic: /place_policy/gripper_closed
+    place_target_topic: /place_policy/target
+    base_frame: base_link

@@ -14,14 +14,17 @@
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
 
+  <!-- twist_to_twist_stamped.py relay -->
+  <exec_depend>omniman_ros2_control</exec_depend>
   <exec_depend>omniman_description</exec_depend>
   <exec_depend>cybergear_control</exec_depend>
   <exec_depend>dynamixel_hardware_interface</exec_depend>
   <exec_depend>controller_manager</exec_depend>
   <exec_depend>joint_trajectory_controller</exec_depend>
   <exec_depend>control_msgs</exec_depend>
-  <exec_depend>physical_ai_interfaces</exec_depend>
+  <exec_depend>interfaces</exec_depend>
   <exec_depend>joint_state_broadcaster</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>xacro</exec_depend>
@@ -32,6 +35,22 @@
   <exec_depend>mecanum_drive_controller</exec_depend>
   <exec_depend>joy_linux</exec_depend>
   <exec_depend>teleop_twist_joy</exec_depend>
+
+  <!-- communication/ and commander/: the control lock, policy runner, missions -->
+  <exec_depend>omniman_interfaces</exec_depend>
+  <exec_depend>omniman_navigation</exec_depend>
+  <exec_depend>nav2_simple_commander</exec_depend>
+  <exec_depend>nav2_msgs</exec_depend>
+  <exec_depend>py_trees</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>trajectory_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>vision_msgs</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

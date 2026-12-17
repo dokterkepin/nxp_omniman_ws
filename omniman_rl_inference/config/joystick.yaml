@@ -1,0 +1,7 @@
+# USB joystick buttons (same as omniman_ros2_control/config/joystick.yaml).
+# For the Bluetooth pad, check the numbers with: ros2 topic echo /joy
+joystick:
+  ros__parameters:
+    send_button: 0      # A: look for the cube again, then start the policy from the beginning
+    stop_button: 1      # B: disable
+    redetect_button: 3  # X: look for the cube again

@@ -1,0 +1,27 @@
+# policy_node running the pick policy: reads the cube once (~/object, from aruco_object_node),
+# then reaches it, closes the gripper on it and holds it. No target, no lifting.
+# The gripper goes through gripper_controller (open 0.019, close 0.001).
+"/**":
+  ros__parameters:
+    joint_states_topic: /joint_states
+    arm_command_topic: /arm_group_position_controller/commands
+    arm_command_joints:          # joint order of arm_group_position_controller
+      - shoulder_yaw_joint
+      - upper_shoulder_pitch_joint
+      - arm_yaw_joint
+      - forearm_pitch_joint
+      - wrist_pitch_joint
+      - palm_yaw_joint
+    gripper_action: /gripper_controller/gripper_cmd
+    gripper_joint: gripper_prismatic_joint
+    gripper_max_effort: 1.0
+    # the simulation has two finger joints, the robot one gripper joint they mirror
+    joint_aliases:
+      - left_finger_prismatic_joint=gripper_prismatic_joint*1
+      - right_finger_prismatic_joint=gripper_prismatic_joint*-1
+    base_frame: base_link
+    joint_state_timeout: 0.2     # s, no commands if /joint_states is older
+    gripper_min_interval: 0.3    # s between gripper changes, the gripper is slower than 30 Hz
+    max_gripper_flips: 6         # stop if the gripper keeps changing (it should close once)
+    gripper_flip_window: 8.0     # s
+    move_to_start: true          # trained from the home pose: go there first

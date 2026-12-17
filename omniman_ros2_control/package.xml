@@ -13,14 +13,10 @@
 
   <exec_depend>controller_manager</exec_depend>
   <exec_depend>joint_state_broadcaster</exec_depend>
-  <exec_depend>mecanum_drive_controller</exec_depend>
   <exec_depend>joint_trajectory_controller</exec_depend>
   <exec_depend>position_controllers</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>xacro</exec_depend>
-  <exec_depend>joy</exec_depend>
-  <exec_depend>teleop_twist_joy</exec_depend>
-  <exec_depend>teleop_twist_keyboard</exec_depend>
   <exec_depend>omniman_description</exec_depend>
   <exec_depend>topic_based_ros2_control</exec_depend>
   <exec_depend>cybergear_control</exec_depend>
@@ -28,6 +24,8 @@
   <exec_depend>moveit_ros_move_group</exec_depend>
   <exec_depend>moveit_configs_utils</exec_depend>
   <exec_depend>omniman_moveit_config</exec_depend>
+  <exec_depend>usb_cam</exec_depend>
+  <exec_depend>aruco_opencv</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
