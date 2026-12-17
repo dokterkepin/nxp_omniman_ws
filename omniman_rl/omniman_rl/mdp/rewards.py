@@ -362,6 +362,11 @@ def cube_fell_off_table(
     return _object_height(env, object_cfg) < table_top_height(env) + rest_height - below
 
 
+def cube_picked(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """Termination: the cube was held and lifted for hold_time in a row (see CubeReading)."""
+    return env.command_manager.get_term(command_name).picked()
+
+
 def cube_held(
     env: ManagerBasedRLEnv,
     command_name: str,

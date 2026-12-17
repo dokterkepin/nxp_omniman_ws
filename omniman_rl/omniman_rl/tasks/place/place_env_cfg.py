@@ -7,7 +7,7 @@ resting on the table. The robot side hands over a target (the cube centre, with 
 down by a set angle), the policy moves the 6 arm joints and opens or closes the gripper. It has
 to lift the cube, reach the target and open the gripper there: not before, and not while the arm
 is still moving. Whether the cube falls after the release does not matter, and the way back home
-is the robot side's job. One fixed target (approach_settings.yaml, `place:`). All positions are
+is the robot side's job. One fixed target (task_settings.yaml, `place:`). All positions are
 in the base_link frame.
 """
 
@@ -26,11 +26,8 @@ from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 
 from omniman_rl import mdp as omni_mdp
 from omniman_rl.assets import OMNIARM_ARM_JOINTS, OMNIARM_FINGER_JOINTS
-from omniman_rl.tasks.approach import settings as cfg
-from omniman_rl.tasks.approach.approach_env_cfg import (
-    CurriculumCfg as ApproachCurriculumCfg,
-    OmniarmApproachEnvCfg,
-)
+from omniman_rl.tasks import settings as cfg
+from omniman_rl.tasks.base_env_cfg import CurriculumCfg as BaseCurriculumCfg, OmniarmBaseEnvCfg
 from omniman_rl.tasks.pick.pick_env_cfg import EventCfg as PickEventCfg, PickSceneCfg
 from omniman_rl.tasks.scene import BASE_FRONT_X, GRASP_OFFSET, TABLE_GAP
 
@@ -387,7 +384,7 @@ class TerminationsCfg:
 
 
 @configclass
-class CurriculumCfg(ApproachCurriculumCfg):
+class CurriculumCfg(BaseCurriculumCfg):
     # the cost for not getting nearer starts small and grows (a big one from the start stops
     # learning)
     stalled = CurrTerm(
@@ -426,7 +423,7 @@ class CurriculumCfg(ApproachCurriculumCfg):
 
 
 @configclass
-class OmniarmPlaceEnvCfg(OmniarmApproachEnvCfg):
+class OmniarmPlaceEnvCfg(OmniarmBaseEnvCfg):
     scene: PlaceSceneCfg = PlaceSceneCfg(num_envs=4096, env_spacing=cfg.ENV_SPACING)
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()

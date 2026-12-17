@@ -21,7 +21,8 @@ Safety:
   * the gripper changing more than max_gripper_flips times in gripper_flip_window stops it.
 
 ~/state (std_msgs/String) reports: disabled, moving_to_start, waiting_for_inputs, running,
-stale_joint_states, gripper_flipping.
+stale_joint_states, gripper_flipping. ~/gripper_closed (std_msgs/Bool) is every gripper command
+sent: true = close, false = open.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.time import Time
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64MultiArray, String
+from std_msgs.msg import Bool, Float64MultiArray, String
 from std_srvs.srv import SetBool
 from tf2_ros import Buffer, TransformListener
 
@@ -127,6 +128,7 @@ class PolicyNode(Node):
         self.create_service(SetBool, "~/enable", self._on_enable)
         self.arm_pub = self.create_publisher(Float64MultiArray, param("arm_command_topic"), 10)
         self.state_pub = self.create_publisher(String, "~/state", 10)
+        self.closed_pub = self.create_publisher(Bool, "~/gripper_closed", 10)  # each command
         self.gripper_client = None
         if self.gripper_positions:
             self.gripper_client = ActionClient(self, GripperCommand, param("gripper_action"))
@@ -288,6 +290,7 @@ class PolicyNode(Node):
         goal.command.max_effort = self.gripper_effort
         self.gripper_client.send_goal_async(goal)
         self.gripper_closed = closed
+        self.closed_pub.publish(Bool(data=closed))
         self.gripper_stamp = self.get_clock().now()
         self.flip_times = [t for t in self.flip_times if self._age(t) < self.flip_window]
         self.flip_times.append(self.gripper_stamp)

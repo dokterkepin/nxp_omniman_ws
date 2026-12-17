@@ -1,8 +1,8 @@
-"""The numbers of the approach simulation, read from one YAML file.
+"""The numbers of the pick and place simulations, read from one YAML file.
 
-Edit omniman_rl_inference/config/approach_settings.yaml (or point the environment variable
-APPROACH_SETTINGS at another file), then start the training again. approach_env_cfg.py reads the
-names below, nothing else needs to change.
+Edit omniman_rl_inference/config/task_settings.yaml (or point the environment variable
+TASK_SETTINGS at another file), then start the training again. The env configs of the tasks read
+the names below, nothing else needs to change.
 """
 
 import math
@@ -12,12 +12,12 @@ from pathlib import Path
 import yaml
 
 DEFAULT_FILE = (
-    Path(__file__).resolve().parents[4]
+    Path(__file__).resolve().parents[3]
     / "omniman_rl_inference"
     / "config"
-    / "approach_settings.yaml"
+    / "task_settings.yaml"
 )
-SETTINGS_FILE = Path(os.environ.get("APPROACH_SETTINGS", DEFAULT_FILE))
+SETTINGS_FILE = Path(os.environ.get("TASK_SETTINGS", DEFAULT_FILE))
 
 with open(SETTINGS_FILE) as _f:
     _S = yaml.safe_load(_f)
@@ -39,42 +39,30 @@ CUBE_X = _pair(_S["cube"]["x"])
 CUBE_Y = _pair(_S["cube"]["y"])
 TABLE_HEIGHT_RANDOM = float(_S["cube"]["table_height_random"])
 
-# waypoints
-_W = _S["waypoints"]
-PITCH_X = _pair(_W["pitch_x"])
-PITCH_MIN = _pair(_W["pitch_min"])
-PITCH_MAX = _pair(_W["pitch_max"])
-PITCH_FRACTION = _pair(_W["pitch_fraction"])
-GRASP_HEIGHT_OFFSET = float(_W["grasp_height_offset"])
-PREGRASP_DISTANCE = _pair(_W["pregrasp_distance"])
-LIFT_HEIGHT = _pair(_W["lift_height"])
-PLACE_AHEAD = _pair(_W["place_ahead"])
-PLACE_X_RANGE = _pair(_W["place_x_range"])
-PLACE_SPREAD = float(_W["place_spread"])
-PLACE_Y_LIMIT = float(_W["place_y_limit"])
-WAYPOINT_TIME = _pair(_W["waypoint_time"])
-
 # episode
 EPISODE_LENGTH = float(_S["episode"]["length"])
 ENV_SPACING = float(_S["episode"]["env_spacing"])
 
-# rewards
-_R = dict(_S["rewards"])
-CUBE_PUSH_TOLERANCE = float(_R.pop("cube_push_tolerance"))
-CUBE_PUSH_LIMIT = float(_R.pop("cube_push_limit"))
-TABLE_MARGIN = float(_R.pop("table_margin"))
-TABLE_DEPTH = float(_R.pop("table_depth"))
-REWARDS = {k: float(v) for k, v in _R.items()}
-
 # viewer
 _V = _S["viewer"]
-VISIBLE_ENVS = [int(i) for i in _V["visible_envs"]]
 RENDER_EVERY = int(_V["render_every"])
-# the camera follows the number of robots of the run: scripts/view_policy.sh sets this variable
-VIEWER_NUM_ENVS = int(os.environ.get("VIEWER_NUM_ENVS", _V["num_envs"]))
-CAMERA_ENV = int(_V["camera_env"])
-CAMERA_EYE = _pair(_V["camera_eye"])
-CAMERA_LOOKAT = _pair(_V["camera_lookat"])
+# the robots stand in a grid (91 per row for 8192 robots), so what the window draws and where the
+# camera looks depend on the number of robots of the run: the viewer command and the training
+# script set VIEWER_NUM_ENVS to their --num_envs, without it the task default (4096) is used
+VIEWER_NUM_ENVS = int(os.environ.get("VIEWER_NUM_ENVS", 4096))
+_COLUMNS = math.ceil(math.sqrt(VIEWER_NUM_ENVS))  # robots per row of the grid
+_ROWS = math.ceil(VIEWER_NUM_ENVS / _COLUMNS)
+_BLOCK = min(int(_V["block"]), _COLUMNS, _ROWS)  # a square of this many robots per side
+VISIBLE_ENVS = [r * _COLUMNS + c for r in range(_BLOCK) for c in range(_BLOCK)]
+# robot 0 stands at the front corner (x +, y -); a row goes towards y +, the next row towards x -
+_MIDDLE = (
+    -(_BLOCK - 1) / 2 * ENV_SPACING,
+    (_BLOCK - 1) / 2 * ENV_SPACING,
+    float(_V["look_height"]),
+)
+CAMERA_ENV = 0
+CAMERA_EYE = tuple(m + d for m, d in zip(_MIDDLE, _pair(_V["camera_from_middle"])))
+CAMERA_LOOKAT = tuple(m + d for m, d in zip(_MIDDLE, _pair(_V["look_shift"]) + (0.0,)))
 CAMERA_FOCAL_LENGTH = float(_V["focal_length"])
 
 # pick task
@@ -92,6 +80,9 @@ PICK_SEEN_YAW_NOISE = float(_P["seen_yaw_noise"])
 PICK_HELD_DISTANCE = float(_P["held_distance"])
 PICK_HELD_BAND = _pair(_P["held_finger_band"])
 PICK_HOLD_STEPS = int(round(float(_P["hold_time"]) * 30))  # 30 control steps per second
+PICK_SUCCESS_LIFT = float(_P["success_lift"])
+PICK_HOVER_GRACE = int(_P["hover_grace_steps"])
+PICK_HOVER_RAMP = int(_P["hover_ramp_steps"])
 PICK_GRASP_HEIGHT = float(_P["grasp_height"])
 PICK_CLOSE_DISTANCE = float(_P["close_distance"])
 PICK_GRADE_EDGE_SHARE = float(_P["grade_edge_share"])
@@ -111,6 +102,9 @@ PICK_JOINT_ACC_FINAL = float(_PR.pop("joint_acc_final"))
 PICK_TABLE_MARGIN = float(_PR.pop("table_margin"))
 PICK_HELD_TABLE_RAMP = float(_PR.pop("held_table_ramp"))
 PICK_TABLE_DEPTH = float(_PR.pop("table_depth"))
+PICK_PENALTY_RAMP = int(_PR.pop("penalty_ramp_steps"))
+# these weights start at the *_start value and rise in a straight line to the final one
+PICK_START = {k[: -len("_start")]: float(_PR.pop(k)) for k in list(_PR) if k.endswith("_start")}
 PICK_REWARDS = {k: float(v) for k, v in _PR.items()}
 # PICK_RESUME=1 when training continues from a checkpoint: the jitter penalties (joint_acc,
 # action_rate,

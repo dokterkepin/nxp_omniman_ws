@@ -14,8 +14,8 @@ The rewards use only the cube and the gripper: the finger pads closer to the gra
 centre a little higher, so the finger edge clears the table), fingers across two faces of the cube,
 closing only with the pads at the cube, holding it, and no pushing or table touching. None of them
 pays for standing still far away. The episode runs its full length: the sooner the cube is held,
-the more reward. The gripper closes to 0.001 (approach_settings.yaml, `pick:`), not fully, so the
-motor does not overload. Home pose, cube area, table and lag are those of the approach task.
+the more reward. The gripper closes to 0.001 (task_settings.yaml, `pick:`), not fully, so the
+motor does not overload. Home pose, cube area, table and lag come from task_settings.yaml.
 All positions are in the base_link frame.
 """
 
@@ -34,17 +34,24 @@ from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 
 from omniman_rl import mdp as omni_mdp
 from omniman_rl.assets import OMNIARM_ARM_JOINTS, OMNIARM_CFG, OMNIARM_FINGER_JOINTS
-from omniman_rl.tasks.approach import settings as cfg
-from omniman_rl.tasks.approach.approach_env_cfg import (
-    ApproachSceneCfg,
+from omniman_rl.tasks import settings as cfg
+from omniman_rl.tasks.base_env_cfg import (
+    BaseSceneCfg,
     SPAWN_X,
-    CurriculumCfg as ApproachCurriculumCfg,
-    EventCfg as ApproachEventCfg,
-    OmniarmApproachEnvCfg,
+    CurriculumCfg as BaseCurriculumCfg,
+    EventCfg as BaseEventCfg,
+    OmniarmBaseEnvCfg,
 )
 from omniman_rl.tasks.scene import BASE_FRONT_X, GRASP_OFFSET, TABLE_GAP, TABLE_TOP_Z
 
 R = cfg.PICK_REWARDS
+
+
+def start_weight(name: str) -> float:
+    """The weight a ramped penalty has at the first step (the final one when training resumes)."""
+    return R[name] if cfg.PICK_RESUME else cfg.PICK_START[name]
+
+
 FINGERS = list(OMNIARM_FINGER_JOINTS)
 ARM_JOINTS = SceneEntityCfg("robot", joint_names=OMNIARM_ARM_JOINTS)
 LEFT_FINGER = SceneEntityCfg("robot", joint_names=["gripper_prismatic_joint"])
@@ -53,9 +60,9 @@ LIFTED = cfg.PICK_CUBE_HEIGHT / 2 + cfg.PICK_LIFTED_ABOVE_TABLE
 
 
 @configclass
-class PickSceneCfg(ApproachSceneCfg):
+class PickSceneCfg(BaseSceneCfg):
     # the robot with the gains of the hardware (omniman_rl/assets/omniarm.py): the arm, the wrist
-    # and the gripper fingers (stiffness 200, damping 10). The approach and lift tasks make the
+    # and the gripper fingers (stiffness 200, damping 10). Other tasks make the
     # fingers stiffer, this one does not.
     robot: ArticulationCfg = replace(
         OMNIARM_CFG,
@@ -63,7 +70,7 @@ class PickSceneCfg(ApproachSceneCfg):
         init_state=ArticulationCfg.InitialStateCfg(joint_pos=cfg.HOME_JOINT_POS),
     )
 
-    # the cube of this task (the approach and lift tasks keep their 5 cm cube)
+    # the cube of this task (the base scene has a 5 cm cube)
     object = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Object",
         init_state=RigidObjectCfg.InitialStateCfg(
@@ -92,6 +99,7 @@ class CommandsCfg:
         grasp_height=cfg.PICK_GRASP_HEIGHT,
         held_finger_band=cfg.PICK_HELD_BAND,
         hold_steps=cfg.PICK_HOLD_STEPS,
+        success_lift=cfg.PICK_SUCCESS_LIFT,
         seen_position_noise=cfg.PICK_SEEN_POSITION_NOISE,
         seen_yaw_noise=cfg.PICK_SEEN_YAW_NOISE,
     )
@@ -152,9 +160,9 @@ class ObservationsCfg:
 
 
 @configclass
-class EventCfg(ApproachEventCfg):
-    # 60% of the resets in the outer area (30% in a corner, 30% along an edge, within 2 cm of the
-    # end of the range), 40% in the middle area
+class EventCfg(BaseEventCfg):
+    # the cube anywhere on the table, a third of the resets along one of its edges and a third in
+    # one of its corners (within 2 cm of the end of the range), so the corners are learned too
     reset_object_position = EventTerm(
         func=omni_mdp.reset_cube_near_edges,
         mode="reset",
@@ -164,8 +172,8 @@ class EventCfg(ApproachEventCfg):
             "yaw_range": (-cfg.PICK_CUBE_YAW, cfg.PICK_CUBE_YAW),
             "z_offset": cfg.TABLE_HEIGHT_RANDOM + 0.003,
             "edge_band": 0.02,
-            "edge_share": 0.3,
-            "corner_share": 0.3,
+            "edge_share": 1.0 / 3.0,
+            "corner_share": 1.0 / 3.0,
             "asset_cfg": SceneEntityCfg("object"),
         },
     )
@@ -245,10 +253,27 @@ class RewardsCfg:
             "edge_share": cfg.PICK_GRADE_EDGE_SHARE,
         },
     )
+    # one-time bonus when the cube was held and lifted for hold_time: the episode ends there
+    picked = RewTerm(
+        func=mdp.is_terminated_term, weight=R["picked"], params={"term_keys": "cube_picked"}
+    )
+    # waiting at the cube without holding it costs more the longer it goes on
+    hover = RewTerm(
+        func=omni_mdp.HoverAtCube,
+        weight=start_weight("hover"),
+        params={
+            "command_name": "cube",
+            "distance": cfg.PICK_CLOSE_DISTANCE,
+            "grace": cfg.PICK_HOVER_GRACE,
+            "ramp": cfg.PICK_HOVER_RAMP,
+            "height": cfg.PICK_GRASP_HEIGHT,
+            "offset": GRASP_OFFSET,
+        },
+    )
     # no gripper movement (closing, or any open/close change) before the pads reached the cube
     gripper_early_move = RewTerm(
         func=omni_mdp.gripper_moved_early,
-        weight=R["gripper_early_move"],
+        weight=start_weight("gripper_early_move"),
         params={
             "distance": cfg.PICK_GRIPPER_STILL_DISTANCE,
             "max_speed": cfg.PICK_CLOSE_MAX_JOINT_SPEED,
@@ -259,13 +284,13 @@ class RewardsCfg:
     # once the pads are at the cube the arm should be still, not moving around on the table
     moving_at_cube = RewTerm(
         func=omni_mdp.moving_at_cube,
-        weight=R["moving_at_cube"],
+        weight=start_weight("moving_at_cube"),
         params={"distance": cfg.PICK_CLOSE_DISTANCE, **GRASP},
     )
     # after the grasp every joint should stand still
     moving_when_held = RewTerm(
         func=omni_mdp.moving_when_held,
-        weight=R["moving_when_held"],
+        weight=start_weight("moving_when_held"),
         params={"command_name": "cube"},
     )
     empty_close = RewTerm(
@@ -291,7 +316,7 @@ class RewardsCfg:
     )
     table_touch = RewTerm(
         func=omni_mdp.table_touch_penalty,
-        weight=R["table_touch"],
+        weight=start_weight("table_touch"),
         params={"margin": cfg.PICK_TABLE_MARGIN},
     )
     # pushed over the table edge and fell: a high penalty and the episode ends
@@ -330,10 +355,29 @@ class TerminationsCfg:
         func=omni_mdp.cube_fell_off_table, params={"rest_height": cfg.PICK_CUBE_HEIGHT / 2}
     )
     table_pressed = DoneTerm(func=omni_mdp.table_pressed, params={"depth": cfg.PICK_TABLE_DEPTH})
+    cube_picked = DoneTerm(func=omni_mdp.cube_picked, params={"command_name": "cube"})
+
+
+ramp_term = omni_mdp.ramp_reward_weight
+
+
+def ramp(name: str) -> dict:
+    return {
+        "term_name": name,
+        "start": start_weight(name),
+        "final": R[name],
+        "num_steps": cfg.PICK_PENALTY_RAMP,
+    }
 
 
 @configclass
-class CurriculumCfg(ApproachCurriculumCfg):
+class CurriculumCfg(BaseCurriculumCfg):
+    # the penalties that stop a policy from trying things rise slowly (see task_settings.yaml)
+    gripper_early_move = CurrTerm(func=ramp_term, params=ramp("gripper_early_move"))
+    moving_at_cube = CurrTerm(func=ramp_term, params=ramp("moving_at_cube"))
+    moving_when_held = CurrTerm(func=ramp_term, params=ramp("moving_when_held"))
+    table_touch = CurrTerm(func=ramp_term, params=ramp("table_touch"))
+    hover = CurrTerm(func=ramp_term, params=ramp("hover"))
     joint_acc = CurrTerm(
         func=mdp.modify_reward_weight,
         params={"term_name": "joint_acc", "weight": cfg.PICK_JOINT_ACC_FINAL, "num_steps": 12000},
@@ -341,7 +385,7 @@ class CurriculumCfg(ApproachCurriculumCfg):
 
 
 @configclass
-class OmniarmPickEnvCfg(OmniarmApproachEnvCfg):
+class OmniarmPickEnvCfg(OmniarmBaseEnvCfg):
     scene: PickSceneCfg = PickSceneCfg(num_envs=4096, env_spacing=cfg.ENV_SPACING)
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
@@ -354,8 +398,7 @@ class OmniarmPickEnvCfg(OmniarmApproachEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         self.episode_length_s = cfg.PICK_EPISODE_LENGTH
-        # the real table (25 x 23 cm, front edge 1 cm in front of the base), not the larger one of
-        # the approach task: a cube pushed over its edge falls
+        # the real table (25 x 23 cm, front edge 1 cm in front of the base)
         length, width = cfg.PICK_TABLE_SIZE
         table = self.scene.table
         table.spawn = replace(table.spawn, size=(length, width, table.spawn.size[2]))

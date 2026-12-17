@@ -1,4 +1,5 @@
-from .commands import CubePoseCommand, CubePoseCommandCfg, pitch_window, tool_orientation
+from .commands import tool_orientation
+from .hover import HoverAtCube, ramp_reward_weight
 from .cube_reading import CubeReading, CubeReadingCfg
 from .place import (
     PlaceTargetCommand,
@@ -39,6 +40,7 @@ from .rewards import (
     closed_on_nothing,
     cube_fell_off_table,
     cube_held,
+    cube_picked,
     grasp_point_distance,
     grasp_point_reach,
     gripper_object_yaw_alignment,
@@ -75,8 +77,6 @@ __all__ = [
     "opening_near_goal",
     "released_at_target",
     "released_near_target",
-    "CubePoseCommand",
-    "CubePoseCommandCfg",
     "CubeReading",
     "CubeReadingCfg",
     "cube_seen_position",
@@ -92,9 +92,11 @@ __all__ = [
     "reset_cube_near_edges",
     "reset_to_held_state",
     "cube_held",
+    "cube_picked",
+    "HoverAtCube",
+    "ramp_reward_weight",
     "object_pushed_on_table",
     "object_pushed_on_table_penalty",
-    "pitch_window",
     "tool_orientation",
     "object_displacement",
     "object_pushed",

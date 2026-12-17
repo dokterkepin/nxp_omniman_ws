@@ -3,8 +3,8 @@
     A = start (look for the cube, pick it, carry it to the place target, let it go)
     B = stop (the arm holds its position)       X = look for the cube again
 
-Models: pick:=v3 (models/pick_policy_v3.npz), place:=v2 (models/place_policy_v2.npz).
-Where the cube goes: place_target left or right in config/workflow.yaml.
+Models: pick_policy_v3.npz and place_policy_v2.npz (change the names below for a new version).
+Where the cube goes: place_target in config/workflow.yaml.
 Start joy_linux yourself. The marker id and marker_to_center are in config/aruco_object.yaml.
 """
 
@@ -22,21 +22,11 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     share = get_package_share_directory("omniman_rl_inference")
 
-    def model(task, argument):
-        return ParameterValue(
-            [
-                os.path.join(share, "models", f"{task}_policy_"),
-                LaunchConfiguration(argument),
-                ".npz",
-            ],
-            value_type=str,
-        )
-
+    pick_model = os.path.join(share, "models", "pick_policy_v3.npz")
+    place_model = os.path.join(share, "models", "place_policy_v2.npz")
     velocity_scale = ParameterValue(LaunchConfiguration("velocity_scale"), value_type=float)
     return LaunchDescription(
         [
-            DeclareLaunchArgument("pick", default_value="v3", description="pick model v1, v2"),
-            DeclareLaunchArgument("place", default_value="v2", description="place model v1, v2"),
             DeclareLaunchArgument("velocity_scale", default_value="1.0"),
             DeclareLaunchArgument(
                 "use_joystick",
@@ -50,7 +40,7 @@ def generate_launch_description():
                 output="screen",
                 parameters=[
                     os.path.join(share, "config", "pick.yaml"),
-                    {"policy_path": model("pick", "pick"), "velocity_scale": velocity_scale},
+                    {"policy_path": pick_model, "velocity_scale": velocity_scale},
                 ],
             ),
             Node(
@@ -61,7 +51,7 @@ def generate_launch_description():
                 parameters=[
                     os.path.join(share, "config", "pick.yaml"),
                     {
-                        "policy_path": model("place", "place"),
+                        "policy_path": place_model,
                         "velocity_scale": velocity_scale,
                         # it starts where the pick ended, with the cube in the gripper: no home
                         "move_to_start": False,

@@ -1,4 +1,4 @@
-# Settings of the approach task, in one place. The training (omniman_rl, tasks/approach/settings.py)
+# Settings of the pick and place tasks, in one place. The training (omniman_rl, tasks/settings.py)
 # reads this file. Edit a value, then start a new training. A run keeps the values it
 # started with. Lengths are in metres, angles in radians unless the name says degrees.
 
@@ -24,53 +24,19 @@ cube:  # base_link frame, the cube always stands straight
   y: [-0.08, 0.08]
   table_height_random: 0.02  # the table top is this much higher or lower between episodes
 
-waypoints:  # the robot node reads the pitch table, the grasp height and the place numbers
-  # gripper pitch (degrees, tool axis down) the arm reaches at a grasp point distance x
-  pitch_x: [0.0, 0.20, 0.24, 0.28, 0.32, 0.35, 0.38, 0.60]
-  pitch_min: [45.0, 45.0, 45.0, 40.0, 32.0, 30.0, 30.0, 30.0]
-  pitch_max: [60.0, 60.0, 58.0, 58.0, 58.0, 56.0, 52.0, 52.0]
-  pitch_fraction: [0.2, 0.8]  # training picks a pitch this far through the window (0 min, 1 max)
-  grasp_height_offset: 0.012  # m above the cube centre (the finger edge must clear the table)
-  pregrasp_distance: [0.06, 0.10]  # m behind the grasp point along the tool axis
-  lift_height: [0.04, 0.08]  # m straight up
-  place_ahead: [0.07, 0.11]  # m further out than the cube, or further in when out is too far
-  place_x_range: [0.20, 0.38]  # the place spot stays in here
-  place_spread: 0.03  # m sideways from the cube, either way
-  place_y_limit: 0.08
-  waypoint_time: [5.0, 6.0]  # s until the next waypoint (long moves from home need time)
-
 episode:
   length: 18.0  # s
   env_spacing: 0.8  # m between the robots
 
-rewards:  # weights, a minus sign is a penalty
-  position_coarse: 1.0
-  position_fine: 3.0
-  position_precise: 5.0
-  position_distance: -8.0
-  orientation: 1.0
-  orientation_fine: 2.0
-  orientation_distance: -9.0
-  hold: 2.0
-  cube_pushed: -300.0  # any push of the cube
-  cube_lost: -50.0  # cube pushed 4 cm: the episode ends
-  table_touch: -300.0
-  table_lost: -50.0
-  cube_push_tolerance: 0.004  # m the cube may move before the penalty starts
-  cube_push_limit: 0.04  # m, the episode ends
-  table_margin: 0.002  # m above the table where the penalty starts
-  table_depth: 0.008  # m into the table, the episode ends
-
-viewer:  # only with --viz
-  visible_envs: [0, 1, 2, 3]  # which robots the window draws: next to each other
-  render_every: 2  # draw every 2nd control step (higher = lighter, lower = smoother)
-  # The window starts looking at robot camera_env from camera_eye (offset from that robot's origin).
-  # Where the robots stand depends on how many there are: give the number of the run that has the
-  # viewer here (the same as its --num_envs). 1024 keeps the window fast.
-  num_envs: 4
-  camera_env: 1
-  camera_eye: [1.3, -1.8, 0.9]  # m
-  camera_lookat: [0.25, 0.4, 0.15]  # m
+viewer:  # only with --viz or --video
+  # The window draws a square of neighbouring robots, block x block (fewer when the run has fewer
+  # robots), and the camera looks at its middle. It follows the run's number of robots, taken from
+  # the variable VIEWER_NUM_ENVS (set it to the same number as --num_envs).
+  block: 4
+  render_every: 5  # draw every 5th control step (higher = lighter, lower = smoother)
+  camera_from_middle: [2.2, -2.2, 1.8]  # m: where the camera sits, from the middle of the square
+  look_shift: [0.25, 0.0]  # m (x, y): the camera looks this far from the middle of the square
+  look_height: 0.1  # m: the height the camera looks at
   focal_length: 12.0  # mm
 
 pick:  # the pick task (Omniarm-Pick-v0), full reinforcement learning: no waypoints, no steps, no
@@ -99,7 +65,10 @@ pick:  # the pick task (Omniarm-Pick-v0), full reinforcement learning: no waypoi
   seen_yaw_noise: 0.05  # rad
   held_distance: 0.03  # m, the finger pads this close to the grasp point (grasp_height above the cube centre): held, so a shallow grab does not count
   held_finger_band: [0.0065, 0.0125]  # left finger joint when it stopped on the cube (the squeeze to -0.005 pushes it in to about 0.0087)
-  hold_time: 1.0  # s held counts as a success (a measure only, the episode goes on)
+  hold_time: 1.0  # s the cube must be held and lifted in a row: that is a pick, and it ends the episode
+  hover_grace_steps: 30  # control steps (30 per second): 1 s at the cube without holding it is free
+  hover_ramp_steps: 60  # then the hover cost rises to its full size over two more seconds
+  success_lift: 0.03  # m the cube centre is above where it rests on the table, for a pick
   grasp_height: 0.012  # m above the block centre (34 mm above the table: as low as the fingertips allow)
   close_distance: 0.02  # m, closing earns a reward when the pads are this close to the grasp point
   grade_edge_share: 0.5  # the closed-at-cube and held rewards fall from full at the grasp point to this share at the edge of their distance: a deeper grip pays more (1 = all or nothing, v1 was 1)
@@ -113,13 +82,24 @@ pick:  # the pick task (Omniarm-Pick-v0), full reinforcement learning: no waypoi
   arm_acceleration_noise: 0.5  # rad/s^2, random acceleration: the joint speed drifts
   velocity_reading_noise: 0.1  # rad/s, error on the joint speed the policy reads
   rewards:
-    reach: 0.3  # pads to the grasp point, far (low: hovering near the cube must not pay, v1-v3 had 1.0)
+    reach: 1.0  # pads to the grasp point, far (the v3 value)
     reach_fine: 2.0  # ...near
     reach_precise: 3.0  # ...to the millimetre
     reach_distance: -5.0  # a push towards the cube that never goes flat (per metre)
     yaw_align: 2.0  # fingers across two faces of the cube
     closed_at_cube: 5.0  # gripper closed with the pads at the cube
-    held: 30.0  # cube held, every step, as long as it is held (v1-v3 had 15: a real grasp must clearly beat hovering)
+    held: 15.0  # cube held, every step, as long as it is held (the v3 value)
+    # the penalties below start small (or off) and rise in a straight line to their final weight over
+    # penalty_ramp_steps: full from the start they punish the first tries at closing, and a policy
+    # learning from scratch never closes at all. With PICK_RESUME=1 they start at the final weight.
+    penalty_ramp_steps: 36000  # environment steps (24 per training iteration): 1500 iterations
+    gripper_early_move_start: 0.0
+    moving_at_cube_start: 0.0
+    moving_when_held_start: 0.0
+    table_touch_start: -300.0
+    hover_start: 0.0
+    hover: -10.0  # at the cube (pads within close_distance of the grasp point) without holding it, longer than hover_grace_steps: closing is the way out. Per step at full size, about -0.33 after the step-time scaling
+    picked: 9000.0  # one-time bonus (about +300 after the step-time scaling) when the cube was held and lifted for hold_time. It ends the episode, so hovering or holding for the rest of it cannot pay more (held at most pays about 150 for the rest of an episode)
     empty_close: -2.0  # closed on nothing
     gripper_early_move: -40.0  # gripper closed or changed before the pads reached the cube, per step
     moving_when_held: -100.0  # any joint moving (speed squared + 0.25 x action squared) while the cube is held (it was -100 when the arm had to stand still; lifting needs motion)
@@ -134,7 +114,7 @@ pick:  # the pick task (Omniarm-Pick-v0), full reinforcement learning: no waypoi
     lifted_above_table: 0.02  # m, the push penalty stops counting when the cube is this far up
     # pushing the gripper into the table: every metre the lowest gripper point is lower than
     # table_margin above the table top costs this much per step; table_depth into the table ends the episode
-    table_touch: -500.0  # v1-v3 had -1500: a light touch on the way in must not cost more than all reach rewards
+    table_touch: -1500.0  # a touch of the table (the v3 value)
     table_lost: -50.0
     table_margin: 0.005  # m
     held_table_ramp: 0.004  # m: the held reward fades to zero as the gripper goes lower than this above the table top

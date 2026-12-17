@@ -37,31 +37,27 @@ def reset_cube_near_edges(
     corner_share: float,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("object"),
 ):
-    """Put the cube on the table at a random spot and yaw, outer area and middle area.
+    """Put the cube on the table at a random spot and yaw, often at its edges and corners.
 
     x_range and y_range bound the cube centre (base_link frame, the env origin). A corner_share of
     the resets put it within edge_band of a corner (both x and y near an end of their range), an
-    edge_share within edge_band of one edge (x or y near an end, the other anywhere), the rest in
-    the middle: more than edge_band from every end of the range.
+    edge_share within edge_band of one edge (x or y near an end), the rest anywhere in the range.
     z_offset is added to the default height (dropped from just above the highest table).
     """
     asset = env.scene[asset_cfg.name]
     default_pose = asset.data.default_root_pose.torch[env_ids]
     n, device = default_pose.shape[0], asset.device
 
-    x_any = _uniform(*x_range, n, device)
-    y_any = _uniform(*y_range, n, device)
-    x_mid = _uniform(x_range[0] + edge_band, x_range[1] - edge_band, n, device)
-    y_mid = _uniform(y_range[0] + edge_band, y_range[1] - edge_band, n, device)
+    x = _uniform(*x_range, n, device)
+    y = _uniform(*y_range, n, device)
     x_end = _near_end(*x_range, edge_band, n, device)
     y_end = _near_end(*y_range, edge_band, n, device)
     pick = torch.rand(n, device=device)
     corner = pick < corner_share
     edge = (pick >= corner_share) & (pick < corner_share + edge_share)
     edge_is_x = torch.rand(n, device=device) < 0.5  # near or far edge, else a side edge
-    outer = corner | edge
-    x = torch.where(corner | (edge & edge_is_x), x_end, torch.where(outer, x_any, x_mid))
-    y = torch.where(corner | (edge & ~edge_is_x), y_end, torch.where(outer, y_any, y_mid))
+    x = torch.where(corner | (edge & edge_is_x), x_end, x)
+    y = torch.where(corner | (edge & ~edge_is_x), y_end, y)
 
     positions = env.scene.env_origins[env_ids].clone()
     positions[:, 0] += x

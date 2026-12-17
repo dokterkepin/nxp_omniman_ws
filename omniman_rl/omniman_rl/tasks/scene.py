@@ -1,4 +1,4 @@
-"""The scene shared by the approach and pick tasks: the real table in front of the mobile base,
+"""The scene shared by the pick and place tasks: the real table in front of the mobile base,
 the cube, the arm, and the physics settings.
 
 All positions are in the base_link frame. base_link is 0.09 m above the floor.

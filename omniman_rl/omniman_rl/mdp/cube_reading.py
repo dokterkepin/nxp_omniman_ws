@@ -4,7 +4,8 @@
   * what the policy is told: that position and yaw with a small error, fixed for the whole episode
     (the marker is read once before the pick, then the gripper may hide it),
   * whether the cube is held (between the finger pads, fingers stopped on it) and whether it has
-    been held for hold_time (only a measure of success, the episode goes on).
+    been held for hold_time, and whether it has been held AND lifted for hold_time (the pick is
+    done: the pick task ends the episode there).
 
 All positions are in the base_link frame.
 """
@@ -37,7 +38,10 @@ class CubeReading(CommandTerm):
         self.yaw_seen = torch.zeros(n, device=self.device)
         self.hold_count = torch.zeros(n, dtype=torch.long, device=self.device)
         self.finished = torch.zeros(n, dtype=torch.bool, device=self.device)
+        # control steps in a row held AND lifted: hold_steps of them is a pick
+        self.lift_count = torch.zeros(n, dtype=torch.long, device=self.device)
         self.metrics["held_for_hold_time"] = torch.zeros(n, device=self.device)
+        self.metrics["picked"] = torch.zeros(n, device=self.device)
 
     @property
     def command(self) -> torch.Tensor:
@@ -63,6 +67,7 @@ class CubeReading(CommandTerm):
         yaw_noise = torch.empty(len(ids), device=self.device).uniform_(-1.0, 1.0)
         self.yaw_seen[ids] = self.cube_yaw[ids] + yaw_noise * cfg.seen_yaw_noise
         self.hold_count[ids] = 0
+        self.lift_count[ids] = 0
         self.finished[ids] = False
         return super().reset(ids)
 
@@ -79,6 +84,16 @@ class CubeReading(CommandTerm):
         low, high = self.cfg.held_finger_band
         return near & (finger > low) & (finger < high)
 
+    def lifted(self) -> torch.Tensor:
+        """Is the cube centre at least success_lift above where it rests on the table?"""
+        z = self.cube.data.root_pos_w.torch[:, 2] - self._env.scene.env_origins[:, 2]
+        rest = table_top_height(self._env) + self.cfg.cube_size / 2.0
+        return z >= rest + self.cfg.success_lift
+
+    def picked(self) -> torch.Tensor:
+        """Held and lifted for hold_steps control steps in a row: the pick is done."""
+        return self.lift_count >= self.cfg.hold_steps
+
     def _resample_command(self, env_ids):
         pass
 
@@ -86,9 +101,12 @@ class CubeReading(CommandTerm):
         held = self.held()
         self.hold_count = torch.where(held, self.hold_count + 1, torch.zeros_like(self.hold_count))
         self.finished |= self.hold_count >= self.cfg.hold_steps
+        lifted_held = held & self.lifted()
+        self.lift_count = torch.where(lifted_held, self.lift_count + 1, 0)
 
     def _update_metrics(self):
         self.metrics["held_for_hold_time"] = self.finished.float()
+        self.metrics["picked"] = self.picked().float()
 
 
 @configclass
@@ -103,6 +121,7 @@ class CubeReadingCfg(CommandTermCfg):
     grasp_height: float = 0.0  # m above the cube centre where the pads should be
     held_finger_band: tuple[float, float] = (0.0135, 0.0172)  # left finger joint, m
     hold_steps: int = 30  # control steps (30 per second)
+    success_lift: float = 0.03  # m the cube centre is lifted, held for hold_steps: a pick
     seen_position_noise: float = 0.006  # m, either way
     seen_yaw_noise: float = 0.05  # rad, either way
     resampling_time_range: tuple[float, float] = (1.0e6, 1.0e6)  # nothing to resample
