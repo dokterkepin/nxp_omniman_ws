@@ -25,7 +25,7 @@ The `cybergear_socketcan_driver` depends on `ros2_socketcan` to send and receive
 ### 1. Bring up SocketCAN interface
 
 ```bash
-sudo ip link set can0 up type can bitrate 1000000
+sudo ip link set can_arm up type can bitrate 1000000
 ```
 
 ### 2. Launch and activate ros2_socketcan nodes
@@ -33,8 +33,8 @@ sudo ip link set can0 up type can bitrate 1000000
 Run the sender and receiver nodes:
 
 ```bash
-ros2 run ros2_socketcan socket_can_sender_node_exe --ros-args -p interface:=can0
-ros2 run ros2_socketcan socket_can_receiver_node_exe --ros-args -p interface:=can0
+ros2 run ros2_socketcan socket_can_sender_node_exe --ros-args -p interface:=can_arm
+ros2 run ros2_socketcan socket_can_receiver_node_exe --ros-args -p interface:=can_arm
 ```
 
 Then configure and activate both lifecycle nodes:
@@ -54,21 +54,49 @@ ros2 lifecycle get /socket_can_receiver_node
 # Both should show: active [3]
 ```
 
+Activation is lost when a node is stopped. Run `configure` and `activate` again after every restart.
+
 ### 3. Launch the cybergear position driver
 
 ```bash
 ros2 run cybergear_socketcan_driver cybergear_position_driver_node \
-  --ros-args -p primary_id:=5 -p device_id:=20 -p joint_name:=shoulder_yaw_joint
+  --ros-args -p primary_id:=0 -p device_id:=5 -p joint_name:=shoulder_yaw_joint
 ```
 
-Adjust `primary_id`, `device_id`, and `joint_name` to match your motor configuration.
+- `device_id` is the CAN ID of the motor to control.
+- `primary_id` is the CAN ID of the host (this computer). The motor replies to it, so it must not match any motor ID. `ros2_control` uses `0`.
+
+| `device_id` | `joint_name` |
+|---|---|
+| 5 | `shoulder_yaw_joint` |
+| 6 | `upper_shoulder_pitch_joint` |
+| 7 | `arm_yaw_joint` |
+| 8 | `forearm_pitch_joint` |
+
+Then check that the sender is listening to the driver:
+
+```bash
+ros2 topic info /to_can_bus
+# Subscription count should be 1
+```
+
+If it is `0`, your commands never reach the motor, even though the services below still report that they were sent.
 
 ### 4. Disable torque and set zero position
 
-First disable torque (required before setting zero position otherwise the motor will move and very dangerous:
+**Support the arm first, because it can drop when torque is off.**
+
+Disable torque. This is required before setting the zero position, otherwise the motor will move, which is very dangerous:
 
 ```bash
 ros2 service call /cybergear_position_driver/enable_torque std_srvs/srv/SetBool "{data: false}"
+```
+
+`success=True` only means the message was published. Confirm the motor's state before going on:
+
+```bash
+ros2 topic echo /diagnostics 2>/dev/null | grep -A6 'CyberGear Status'
+# Control mode should be: reset (press Ctrl+C to stop)
 ```
 
 Then set the current position as the new zero:
@@ -76,3 +104,17 @@ Then set the current position as the new zero:
 ```bash
 ros2 service call /cybergear_position_driver/zero_position std_srvs/srv/Trigger "{}"
 ```
+
+This service replies `success=False` even when it works, because the driver never sets the response. Check the position instead, which should be close to `0.0`:
+
+```bash
+ros2 topic echo /cybergear_position_driver/joint_state --once
+```
+
+If `ros2_control` is running, restart it now while still supporting the arm.
+
+## Warning: the joint can jump when torque is enabled again
+
+The motor remembers its old target position. Enabling torque does not reset that target to the current position, so the joint drives straight to it, possibly very fast. After zeroing, the same target points to a different physical position.
+
+Keep hands and objects clear of the arm's path before you enable torque, either with `enable_torque` and `{data: true}` or by starting `ros2_control`.

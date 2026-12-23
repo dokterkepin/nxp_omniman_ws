@@ -51,8 +51,10 @@ COMMANDS = {
 }
 
 CYCLO_DIR = Path(os.environ.get('CYCLO_DIR', Path(__file__).resolve().parents[2]))
-LEROBOT_ENV = Path(os.environ.get('CYCLO_LEROBOT_ENV',
-                                  Path.home() / 'miniconda3' / 'envs' / 'cyclo_lerobot'))
+# Set by CYCLO_LEROBOT_ENV, else found under Miniconda or Anaconda.
+_ENVS = [Path.home() / base / 'envs' / 'cyclo_lerobot' for base in ('miniconda3', 'anaconda3')]
+LEROBOT_ENV = Path(os.environ.get('CYCLO_LEROBOT_ENV') or next(
+    (env for env in _ENVS if (env / 'bin' / 'python').exists()), _ENVS[0]))
 
 _TRAINER = CYCLO_DIR / 'cyclo_brain' / 'policy' / 'lerobot' / 'lerobot_trainer.py'
 POLICY_DIR = Path(__file__).resolve().parents[1] / 'policy'

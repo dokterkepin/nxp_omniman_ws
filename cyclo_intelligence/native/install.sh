@@ -24,12 +24,36 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LEROBOT_CYCLO="git+https://github.com/ROBOTIS-GIT/lerobot-cyclo@240b4a0314ae0879cdd928c7f4bdc1eee9a01b3b"
 ZENOH_ROS2_SDK="git+https://github.com/ROBOTIS-GIT/zenoh_ros2_sdk@v0.1.8"
-CONDA="${CONDA:-$HOME/miniconda3/bin/conda}"
-LEROBOT_ENV="${CYCLO_LEROBOT_ENV:-$HOME/miniconda3/envs/cyclo_lerobot}"
 CYCLO_DIR="$(cd "$HERE/.." && pwd)"
 SRC="$(dirname "$CYCLO_DIR")"
 CYCLO_HOME="${CYCLO_HOME:-$(dirname "$SRC")/cyclo}"
 say() { echo "[cyclo native] $*"; }
+
+# ---- conda (Miniconda or Anaconda) ---------------------------------------------
+# $CONDA if set, else the conda on PATH, else ~/miniconda3 or ~/anaconda3.
+if [ -z "${CONDA:-}" ]; then
+    CONDA="$(type -P conda || true)"
+    for base in "$HOME/miniconda3" "$HOME/anaconda3"; do
+        if [ -z "$CONDA" ] && [ -x "$base/bin/conda" ]; then CONDA="$base/bin/conda"; fi
+    done
+fi
+if [ -z "$CONDA" ] || ! CONDA_BASE="$("$CONDA" info --base)"; then
+    say "conda not found - install Miniconda or Anaconda, or set CONDA=/path/to/bin/conda"
+    say "(run this script without sudo: under sudo, HOME is /root)"
+    exit 1
+fi
+# Keep an env that already exists in either default place (services.py looks there).
+LEROBOT_ENV="${CYCLO_LEROBOT_ENV:-}"
+for base in "$HOME/miniconda3" "$HOME/anaconda3"; do
+    if [ -z "$LEROBOT_ENV" ] && [ -x "$base/envs/cyclo_lerobot/bin/python" ]; then
+        LEROBOT_ENV="$base/envs/cyclo_lerobot"
+    fi
+done
+LEROBOT_ENV="${LEROBOT_ENV:-$CONDA_BASE/envs/cyclo_lerobot}"
+case "$LEROBOT_ENV" in
+    "$HOME/miniconda3/envs/cyclo_lerobot" | "$HOME/anaconda3/envs/cyclo_lerobot") ;;
+    *) say "note: add 'export CYCLO_LEROBOT_ENV=$LEROBOT_ENV' to ~/.bashrc so Cyclo finds it" ;;
+esac
 
 # ---- Python packages -----------------------------------------------------------
 mkdir -p "$CYCLO_HOME"
